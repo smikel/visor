@@ -140,7 +140,7 @@ class VoiceNotes internal constructor(
             return false
         }
         if (kept == null) {
-            diary.record(TurnRecord(id, currentTimeMillis(), "", audio = path, conversation = id, note = VoiceNote(state = NoteState.RECORDING)))
+            diary.record(TurnRecord(id, currentTimeMillis(), "", audio = path, conversation = id, localOnly = store.config.value.localOnly, note = VoiceNote(state = NoteState.RECORDING)))
         } else {
             noted(id) { it.copy(state = NoteState.RECORDING) }
         }
@@ -271,7 +271,7 @@ class VoiceNotes internal constructor(
         val file = File(turn.audio)
         diary.update(id) { it.copy(problem = "", note = it.note?.copy(state = NoteState.WRITING, lengthMs = lengthOf(file))) }
         var words = note.words
-        if (rehear || words.isBlank()) {
+        if (!turn.localOnly && (rehear || words.isBlank())) {
             if (modelHears()) attempt("heard by the model") { hearByModel(file) }?.let { if (it.isNotBlank()) words = it }
             if (words.isBlank() && again) attempt("heard again") { hearByPhone(file) }?.let { words = it }
         }
@@ -279,7 +279,7 @@ class VoiceNotes internal constructor(
         val config = store.config.value
         val lines = if (words.isBlank() || !config.hasModel || !store.allows(config.service)) null
         else attempt("summed up", onFailure = { problem = it }) {
-            checkNotNull(withTimeoutOrNull(SUMMARY_MS) { brain.noteLines(words) }) { "no answer in ${SUMMARY_MS / 1000} s" }
+            checkNotNull(withTimeoutOrNull(SUMMARY_MS) { brain.noteLines(words, onlyOnPhone = turn.localOnly) }) { "no answer in ${SUMMARY_MS / 1000} s" }
         }
         if (take?.id == id) return
         diary.update(id) {

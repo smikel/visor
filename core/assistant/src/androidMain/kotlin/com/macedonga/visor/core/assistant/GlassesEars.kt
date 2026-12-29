@@ -41,6 +41,7 @@ class GlassesEars(
     private val onConfidence: (Float) -> Unit = {},
     /** Keep the decoded 16 kHz audio for [wav], even if the phone cannot run speech recognition. */
     private val keepAudio: Boolean = false,
+    private val localOnly: Boolean = false,
 ) : Ears {
     private val main = Handler(Looper.getMainLooper())
 
@@ -86,13 +87,15 @@ class GlassesEars(
     /** From now on audio is taken; the recogniser starts on the main thread and reads what was queued meanwhile. */
     override fun start() {
         if (accepting || closed) return
+        fun serviceAvailable() = if (localOnly) SpeechRecognizer.isOnDeviceRecognitionAvailable(context) else SpeechRecognizer.isRecognitionAvailable(context)
         val canRecognize = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            SpeechRecognizer.isRecognitionAvailable(context) &&
+            serviceAvailable() &&
             context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
         if (!canRecognize && !keepAudio) {
             when {
                 Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU -> onProblem("hearing the glasses needs Android 13 or newer")
-                !SpeechRecognizer.isRecognitionAvailable(context) -> onProblem("this phone has no speech recognition")
+                localOnly && !serviceAvailable() -> onProblem("no on-device speech recogniser; type the question on the phone")
+                !serviceAvailable() -> onProblem("this phone has no speech recognition")
                 else -> onProblem("speech recognition needs the microphone permission; allow it under Meta AI")
             }
             return
@@ -189,16 +192,24 @@ class GlassesEars(
         if (closed) return
         // The glasses' language, or a held model of the same language while its own downloads (SpeechModels, at launch).
         tag = SpeechModels.pick(locale)
-        val (read, write) = ParcelFileDescriptor.createPipe().also { pipe = it }
         // On the phone if it holds the language, else the phone's usual recogniser.
-        val onDevice = tag !in notOnDevice && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
-        val r = recognizer ?: (
+        val route = recognitionRoute(localOnly, (localOnly || tag !in notOnDevice) && SpeechRecognizer.isOnDeviceRecognitionAvailable(context))
+        val onDevice = route == RecognitionRoute.DEVICE
+        if (route == RecognitionRoute.UNAVAILABLE) {
+            onProblem("no on-device recogniser; type the question on the phone")
+            return giveUp()
+        }
+        val r = recognizer ?: try {
             if (onDevice) SpeechRecognizer.createOnDeviceSpeechRecognizer(context) else SpeechRecognizer.createSpeechRecognizer(context)
-            ).also {
+        } catch (_: RuntimeException) {
+            onProblem("speech recognition is unavailable; type the question on the phone")
+            return giveUp()
+        }.also {
             recognizer = it
             usingOnDevice = onDevice
             it.setRecognitionListener(Listener())
         }
+        val (read, write) = ParcelFileDescriptor.createPipe().also { pipe = it }
         val intent = recognizeIntent(tag).apply {
             putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, read)
             putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
@@ -323,6 +334,11 @@ class GlassesEars(
             speechFrom = 0
             // The phone has no model for this language yet: ask it to fetch one, and hear on its usual recogniser.
             if (usingOnDevice && (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED || error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE)) {
+                if (localOnly) {
+                    onProblem("install the offline speech language in Android settings or type the question; no online recognition was used")
+                    main.post { giveUp() }
+                    return
+                }
                 notOnDevice += tag
                 onProblem("no on-device speech model for ${tag}; asking the phone to download it, using its usual recogniser meanwhile")
                 main.post {

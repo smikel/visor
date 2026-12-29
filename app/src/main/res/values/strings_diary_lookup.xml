@@ -3,5 +3,5 @@
     <string name="diary_kind_all">All</string>
     <string name="diary_kind_notes">Voice notes</string>
     <string name="diary_kind_photos">With photos</string>
-    <string name="diary_kind_offline">Answered on phone</string>
+    <string name="diary_kind_offline">Offline fallback</string>
 </resources>

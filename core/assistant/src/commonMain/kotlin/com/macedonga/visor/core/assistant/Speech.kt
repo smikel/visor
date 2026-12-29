@@ -100,6 +100,9 @@ interface SpeechOut {
     /** [text] said in [locale]. */
     suspend fun speak(text: String, locale: Locale): List<OpusPacket>
 
+    /** Local-origin text must never use a network-requiring voice after a provider change. */
+    suspend fun speakOffline(text: String, locale: Locale): List<OpusPacket> = error("No offline voice available")
+
     /** Audio synthesised elsewhere, such as by a cloud voice, as the same packets. */
     suspend fun encode(pcm: SpeechPcm): List<OpusPacket>
 

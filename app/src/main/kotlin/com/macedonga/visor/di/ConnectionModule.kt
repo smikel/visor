@@ -319,7 +319,7 @@ object ConnectionModule {
         timers: Timers,
         tasks: TaskNotices,
     ): Assistant = Assistant(
-        context, connection, Voice(context),
+        context, connection, Voice(context) { config.config.value.localOnly },
         Brain(config, diary, hub, phone, kitTools, chatGpt, muse, line, { computers.get().note(kitTools.computers()) }, tasks, agents, PhoneModels(context)), config, airship, diary,
         liveSession = live.wifiSession,
         liveFrame = live::frameNow,

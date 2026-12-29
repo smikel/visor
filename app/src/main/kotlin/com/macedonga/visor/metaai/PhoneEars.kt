@@ -8,12 +8,16 @@ import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import com.macedonga.visor.core.assistant.RecognitionRoute
+import com.macedonga.visor.core.assistant.recognitionRoute
+import com.macedonga.visor.core.assistant.mayUseSystemRecognition
 
 /** The phone's speech recogniser while the mic is held, on the phone when it has the language. Main thread only. */
-class PhoneEars(private val context: Context, private val listener: HeldEars.Listener) : HeldEars {
+class PhoneEars(private val context: Context, private val listener: HeldEars.Listener, private val localOnly: () -> Boolean) : HeldEars {
 
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
+    private var strictSession = false
     private var stopping = false
     private var last = ""
     // The words of the sessions a pause ended while the mic was still held.
@@ -23,7 +27,10 @@ class PhoneEars(private val context: Context, private val listener: HeldEars.Lis
 
     override fun start(language: String) {
         cancel()
-        listen(language, SpeechRecognizer.isOnDeviceRecognitionAvailable(context))
+        strictSession = localOnly()
+        val route = recognitionRoute(strictSession, SpeechRecognizer.isOnDeviceRecognitionAvailable(context))
+        if (route == RecognitionRoute.UNAVAILABLE) return listener.done(null)
+        listen(language, route == RecognitionRoute.DEVICE)
     }
 
     override fun stop() {
@@ -60,7 +67,13 @@ class PhoneEars(private val context: Context, private val listener: HeldEars.Lis
     }
 
     private fun listen(tag: String, onDevice: Boolean) {
-        val r = if (onDevice) SpeechRecognizer.createOnDeviceSpeechRecognizer(context) else SpeechRecognizer.createSpeechRecognizer(context)
+        if (!onDevice && !mayUseSystemRecognition(strictSession, localOnly())) return listener.done(null)
+        val r = try {
+            if (onDevice) SpeechRecognizer.createOnDeviceSpeechRecognizer(context) else SpeechRecognizer.createSpeechRecognizer(context)
+        } catch (_: RuntimeException) {
+            cancel()
+            return listener.done(null)
+        }
         recognizer = r
         r.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
@@ -89,7 +102,7 @@ class PhoneEars(private val context: Context, private val listener: HeldEars.Lis
 
             override fun onError(error: Int) {
                 // The phone does not hold this language: its usual recogniser instead, which works while Visor is in front.
-                if (onDevice && !stopping && error in LANGUAGE_MISSING) {
+                if (onDevice && mayUseSystemRecognition(strictSession, localOnly()) && !stopping && error in LANGUAGE_MISSING) {
                     r.destroy()
                     if (recognizer === r) listen(tag, onDevice = false)
                     return

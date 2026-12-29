@@ -206,6 +206,7 @@ private class Turn(
     val live: Boolean = false,
     /** What is said of the answer while it is written; null when it is said once whole. */
     val draft: Draft? = null,
+    val localToolsOnly: Boolean = false,
 ) {
     // The model may search the web, so its words may hold sources.
     var searching = false
@@ -363,12 +364,18 @@ class Brain(
         quiet: Boolean = false,
         conversation: String? = null,
         budgetMs: Long? = null,
+        onlyOnPhone: Boolean = false,
+        onLocalSelection: () -> Unit = {},
         say: ((piece: String, heardAudio: Boolean) -> Boolean)? = null,
     ): Reply = withContext(Dispatchers.IO) {
+        // Freeze the destination before any suspending tool/camera/UI work. A persisted local-origin turn may never leave Visor.
+        val selected = config()
+        if (onlyOnPhone) check(selected.localOnly) { "Select On this phone to answer this private turn" }
+        if (selected.localOnly) onLocalSelection()
         val until = budgetMs?.let { Turn.clock() + it }
         // With the camera off only a stop goes without the model; the model answers the rest, its camera tools withheld.
         val keyword = if (audio == null && cameraAction != null && audience == Audience.GLASSES) {
-            cameraKeyword(question, locale)?.takeIf { it in cameraTools(config()) }
+            cameraKeyword(question, locale)?.takeIf { it in cameraTools(selected) }
         } else null
         if (keyword != null) {
             val turn = Turn(Toolbox(emptyList(), ""), cameraAction = cameraAction, did = did, locale = locale)
@@ -382,9 +389,9 @@ class Brain(
             }
             return@withContext Reply(text, actions = did.actions)
         }
-        val c = (if (byPhrase) config().phraseConfig?.also(::cleared) else null) ?: ready()
+        val c = (if (byPhrase) selected.phraseConfig?.also(::cleared) else null) ?: ready(selected)
         suspend fun by(c: AssistantConfig, wav: ByteArray?, say: ((String, Boolean) -> Boolean)?) = answerBy(
-            c, question, locale, past, image, note, audience, glasses, canEnd, capturePhoto, cameraAction, wav, fallbackQuestion, did, quiet, conversation, until, say,
+            c, question, locale, past, image, note, audience, glasses, canEnd, capturePhoto, cameraAction, wav, fallbackQuestion, did, quiet, conversation, until, selected.localOnly, say,
         )
         val spare = spare(c) ?: return@withContext by(c, audio, say)
         // The phone's model takes no sound: it needs the words.
@@ -418,7 +425,7 @@ class Brain(
     private suspend fun answerBy(
         c: AssistantConfig, question: String, locale: Locale, past: List<Exchange>, image: ByteArray?, note: String, audience: Audience, glasses: GlassesToolbox?,
         canEnd: Boolean, capturePhoto: (suspend () -> ByteArray?)?, cameraAction: (suspend (CameraAction) -> Boolean)?, audio: ByteArray?, fallbackQuestion: String,
-        did: Deeds, quiet: Boolean, conversation: String?, until: Long?, say: ((piece: String, heardAudio: Boolean) -> Boolean)?,
+        did: Deeds, quiet: Boolean, conversation: String?, until: Long?, localToolsOnly: Boolean, say: ((piece: String, heardAudio: Boolean) -> Boolean)?,
     ): Reply {
         if (c.provider == Provider.AGENT) return askAgent(c, question.ifBlank { fallbackQuestion }, past, image, audience, locale, did, until)
         // The tools never stand in the way of an answer: without them the model still answers.
@@ -433,7 +440,7 @@ class Brain(
         var usedAudio = false
         val draft = say?.let { Draft { piece -> it(piece, usedAudio) } }
         val turn = Turn(box, image, glasses?.described(), canEnd, capturePhoto, cameraAction, if (own) emptyList() else appTools.tools(), audience, did, quiet && c.provider != Provider.MUSE && !own, conversation.takeIf { !own },
-            question.ifBlank { fallbackQuestion }, locale, until, draft = draft)
+            question.ifBlank { fallbackQuestion }, locale, until, draft = draft, localToolsOnly = localToolsOnly)
         val lasting = (if (c.provider == Provider.MUSE) museGuide(audience, locale, canEnd) else if (own) phoneModelPrompt(c, audience, locale) else (if (audience == Audience.PHONE) PHONE_PROMPT else SYSTEM_PROMPT) +
             (if (audience == Audience.GLASSES) " The glasses are set to ${locale.getDisplayLanguage(ENGLISH)}." else "") +
             memoryPrompt() +
@@ -514,8 +521,9 @@ class Brain(
     }
 
     /** A title for a voice note, and a summary when it is long enough to need one, in its own language, from its [words]. */
-    suspend fun noteLines(words: String): Pair<String, String> = withContext(Dispatchers.IO) {
+    suspend fun noteLines(words: String, onlyOnPhone: Boolean = false): Pair<String, String> = withContext(Dispatchers.IO) {
         val c = ready()
+        if (onlyOnPhone) check(c.localOnly) { "Select On this phone for this voice note" }
         val system = "A person recorded a voice note for themselves, and a speech recogniser wrote it down, perhaps with " +
             "mistakes. Write on the first line a title of two to six words that names its actual subject. If the note is " +
             "longer than a few sentences, write under it a summary: one to four short sentences, or a line for each thing " +
@@ -586,8 +594,8 @@ class Brain(
         }
     }
 
-    private fun ready(): AssistantConfig =
-        config().also { check(it.hasModel) { "no API key is set" } }.also(::cleared)
+    private fun ready(selected: AssistantConfig = config()): AssistantConfig =
+        selected.also { check(it.hasModel) { if (it.localOnly) "Download and select a ready model under On this phone" else "no API key is set" } }.also(::cleared)
 
     // Nothing goes to a service the person has not allowed.
     private fun cleared(c: AssistantConfig) {
@@ -917,7 +925,8 @@ class Brain(
 
     /** The wearer's recent conversations to choose from, or with an [id] of theirs that one, where the question then goes. */
     private fun goBack(id: String, turn: Turn, now: String): ToolResult {
-        val earlier = diary.conversations(except = now)
+        // A remote model may list, search or resume an old conversation via tools, not just ordinary follow-ups.
+        val earlier = diary.modelConversations(except = now)
         if (earlier.isEmpty()) return ToolResult("there is no earlier conversation", true)
         if (id.isEmpty()) {
             fun TurnRecord.about() = "\"" + question.ifBlank { answer }.take(MAX_LISTED_WORDS) + "\""
@@ -954,7 +963,8 @@ class Brain(
         if (c.provider != Provider.PHONE) return all
         val model = phoneModel(c)
         if (model?.acts != true) return emptyList()
-        return all.filter { (name, _, _) -> name in PHONE_MODEL_TOOLS && (model.sees || name != PHOTO_TOOL) }
+        val allowed = if (turn.localToolsOnly) PHONE_MODEL_TOOLS else PHONE_MODEL_TOOLS + FALLBACK_PHONE_TOOLS
+        return all.filter { (name, _, _) -> name in allowed && (model.sees || name != PHOTO_TOOL) }
             .map { (name, help, schema) ->
                 val full = if (name == "set_reminder") JSONObject(schema.toString()).put("required", JSONArray(listOf("text"))) else schema
                 Triple(name, help.substringBefore(". ").trimEnd('.') + ".", full)
@@ -1150,8 +1160,10 @@ class Brain(
             for (call in calls) {
                 val fn = call.getJSONObject("function")
                 val input = runCatching { JSONObject(fn.optString("arguments")) }.getOrDefault(JSONObject())
-                val out = runTool(fn.getString("name"), input, turn)
-                val missing = own && specs(c, turn).none { it.first == fn.getString("name") }
+                val name = fn.getString("name")
+                val missing = own && specs(c, turn).none { it.first == name }
+                // A model can invent tool names. Do not execute one and only then discard its result.
+                val out = if (missing) ToolResult("Tool unavailable on this phone", true) else runTool(name, input, turn)
                 if (own && !missing && (out.isError || out.text.startsWith("Nothing was"))) return undone(c, question, out.text, turn.locale).also { turn.answer(it) }
                 messages.put(JSONObject().put("role", "tool").put("tool_call_id", call.getString("id")).put("content", if (missing) "There is no such tool. Answer by yourself." else out.text))
                 out.pictures.mapTo(pictures) { fn.getString("name") to it }
@@ -1704,10 +1716,12 @@ class Brain(
         const val PHONE_MODEL_EXCHANGES = 4
         const val PHONE_MODEL_FACTS = 20
         val PHONE_MODEL_TOOLS = setOf(
-            "end_conversation", "look_at_view", "take_photo", "record_video", "stop_recording", "call", "send_text", "messages", "reply_message",
-            "find_phone", "phone_status", "calendar", "directions", "open_app", "media_control", "set_reminder", "reminders", "add_event",
+            "end_conversation", "look_at_view", "take_photo", "record_video", "stop_recording",
+            "find_phone", "phone_status", "set_reminder", "reminders",
             "glasses_setVolume", "glasses_getBatteryLevel", "glasses_setDisplayBrightness", "glasses_setDoNotDisturb",
         )
+        // Preserve the explicitly configured cloud-provider fallback's original capabilities; they are not local-only.
+        val FALLBACK_PHONE_TOOLS = setOf("call", "send_text", "messages", "reply_message", "calendar", "directions", "open_app", "media_control", "add_event")
         // A tool often looks something up, acts, then answers: room for a few of those.
         const val MAX_TOOL_ROUNDS = 6
         const val MAX_PICTURES = 4

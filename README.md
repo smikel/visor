@@ -192,6 +192,10 @@ Everything else stays between the phone, the glasses and your computer.
 - **Partner-language camera commands** take a photo, record a video or hyperlapse, and stop recording. Photos need "Voice photos" on.
 - **A computer goes through the phone.** It reaches the glasses only while the phone does, on the same Wi-Fi. To take its access back, unlink it on the phone under Settings, Computers.
 
+## Android review: on-phone AI
+
+See [private local questions, glasses mode, diary filters, and Windows build instructions](docs/ANDROID-LOCAL-REVIEW.md). This review fork is not a production release.
+
 ## Build from source
 
 You need JDK 21 (the one bundled with Android Studio works) and the Android SDK with platform 37. Clone [visor-kit](https://github.com/macedonga/visor-kit) next to this repo: `main` can use more of it than its last release has.

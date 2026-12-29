@@ -16,7 +16,7 @@ import javax.inject.Inject
 class MetaAiModel @Inject constructor(
     assistant: Assistant,
     connection: GlassesConnection,
-    store: AssistantConfigStore,
+    val store: AssistantConfigStore,
     reminders: Reminders,
     @ApplicationContext context: Context,
 ) : ViewModel() {

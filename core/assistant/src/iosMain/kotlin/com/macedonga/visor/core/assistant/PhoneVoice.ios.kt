@@ -34,6 +34,9 @@ class PhoneVoice : SpeechOut {
     private val lock = Mutex()
     private var synthesizer: AVSpeechSynthesizer? = null
 
+    // AVSpeechSynthesizer generation is on device; the existing path writes it to a PCM buffer.
+    override suspend fun speakOffline(text: String, locale: Locale) = speak(text, locale)
+
     override suspend fun speak(text: String, locale: Locale): List<OpusPacket> = lock.withLock {
         // The voice is written, not played, but the session is kept so nothing ends it midway.
         PhoneAudio.keep()

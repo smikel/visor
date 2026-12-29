@@ -71,8 +71,11 @@ data class AssistantConfig(
     val phraseApiKey: String = "",
     val phraseModel: String = "",
 ) {
+    /** Only the explicitly selected native provider is a local-only session. A cloud provider with an offline fallback is not. */
+    val localOnly: Boolean get() = provider == Provider.PHONE
+
     /** The model for a question the custom wake phrase started, or null when that phrase uses the main one. */
-    val phraseConfig: AssistantConfig? get() = if (phraseBaseUrl.isBlank()) null
+    val phraseConfig: AssistantConfig? get() = if (localOnly || phraseBaseUrl.isBlank()) null
         else copy(provider = Provider.OPENAI_COMPATIBLE, baseUrl = phraseBaseUrl, apiKey = phraseApiKey, model = phraseModel, linesModel = "")
 
     /** A model can answer: a service needs its key or sign-in, an OpenAI-compatible server may need neither. */
@@ -107,7 +110,7 @@ data class AssistantConfig(
     val effectiveLiveVoice: String get() = liveVoice.ifBlank { liveProvider?.liveDefaultVoice.orEmpty() }
 
     /** A live audio-to-audio model is chosen and ready to open a session. */
-    val hasLiveModel: Boolean get() = when (liveProvider) {
+    val hasLiveModel: Boolean get() = !localOnly && when (liveProvider) {
         null -> false
         Provider.OPENAI_COMPATIBLE -> effectiveLiveApi.isNotBlank() && effectiveLiveModel.isNotBlank()
         else -> effectiveLiveKey.isNotBlank() && effectiveLiveModel.isNotBlank()

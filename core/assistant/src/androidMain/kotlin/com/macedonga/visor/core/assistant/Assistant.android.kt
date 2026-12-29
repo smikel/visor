@@ -38,7 +38,7 @@ fun Assistant(
     apps: AppVoices,
 ): Assistant {
     val assistant = Assistant(
-        connection, PhoneEars(context), voice, brain, store, diary, liveSession, liveFrame, camera, glassesPhotos, glassesVoice,
+        connection, PhoneEars(context) { store.config.value.localOnly }, voice, brain, store, diary, liveSession, liveFrame, camera, glassesPhotos, glassesVoice,
         liveAiDetailed, liveAiVoiceOnly, followUps, hearing, processingTimeoutS, phone, display, cameraAction, apps,
         speechPrefs = context.getSharedPreferences("speech", Context.MODE_PRIVATE),
         appLocale = { context.resources.configuration.locales[0] },
@@ -61,7 +61,7 @@ fun Assistant(
 private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
 
 /** The Android phone's hearing: [GlassesEars] over its speech recogniser, and MediaCodec's Opus decoder. */
-private class PhoneEars(private val context: Context) : SpeechIn {
+private class PhoneEars(private val context: Context, private val localOnly: () -> Boolean) : SpeechIn {
     private var lastSpeech = ""
 
     override fun ears(
@@ -70,10 +70,10 @@ private class PhoneEars(private val context: Context) : SpeechIn {
         onProblem: (String) -> Unit,
         onDone: () -> Unit,
         keepAudio: Boolean,
-    ): Ears = GlassesEars(context, locale, onUtterance, onProblem, onDone, keepAudio = keepAudio)
+    ): Ears = GlassesEars(context, locale, onUtterance, onProblem, onDone, keepAudio = keepAudio, localOnly = localOnly())
 
     override fun prepare(locale: Locale, note: (String) -> Unit) {
-        if (speechTag(locale) == lastSpeech) return
+        if (localOnly() || speechTag(locale) == lastSpeech) return
         lastSpeech = speechTag(locale)
         SpeechModels.prepare(context, locale, note)
     }

@@ -36,7 +36,7 @@ import com.macedonga.visor.ui.paste
 import java.io.File
 
 /** The assistant's pages on Android: Custom Tabs, the clipboard, the share sheet, the permissions and the speech recogniser. */
-class AppAssistantPhone(private val context: Context) : AssistantPhone {
+class AppAssistantPhone(private val context: Context, private val localOnly: () -> Boolean) : AssistantPhone {
 
     override fun browse(url: String) {
         val uri = Uri.parse(url)
@@ -158,12 +158,13 @@ class AppAssistantPhone(private val context: Context) : AssistantPhone {
     override fun ChatGptSignIn(onSignedIn: () -> Unit, onClose: () -> Unit) = ChatGptWebSheet(onSignedIn, onClose)
 
     @Composable
-    override fun rememberEars(listener: HeldEars.Listener): HeldEars = remember { PhoneEars(context, listener) }
+    override fun rememberEars(listener: HeldEars.Listener): HeldEars = remember { PhoneEars(context, listener, localOnly) }
 }
 
 /** The assistant's pages under [content] run on this phone. */
 @Composable
-fun WithAssistantPhone(content: @Composable () -> Unit) {
+fun WithAssistantPhone(localOnly: () -> Boolean = { false }, content: @Composable () -> Unit) {
     val context = LocalContext.current
-    CompositionLocalProvider(LocalAssistantPhone provides remember(context) { AppAssistantPhone(context) }, content = content)
+    val currentPolicy = rememberUpdatedState(localOnly)
+    CompositionLocalProvider(LocalAssistantPhone provides remember(context) { AppAssistantPhone(context) { currentPolicy.value() } }, content = content)
 }

@@ -50,6 +50,8 @@ data class TurnRecord(
     val from: String = "",
     // The phone's own model answered, as the provider could not be reached.
     val offline: Boolean = false,
+    // Captured at input, before any asynchronous model/voice work. A private turn may be displayed but never exported as model context.
+    val localOnly: Boolean = false,
 )
 
 /** A voice note's words as they were recognised, and how long its recording is. */
@@ -108,7 +110,8 @@ class Diary(private val dir: File, legacyTurns: File, legacyPhotos: File) {
     // --- turns ---------------------------------------------------------------
 
     fun record(turn: TurnRecord) {
-        change { list -> (list.filterNot { it.interactionId == turn.interactionId } + turn).sortedBy { it.at } }
+        change { list -> (list.filterNot { it.interactionId == turn.interactionId } +
+            if (list.any { it.interactionId == turn.interactionId && it.localOnly }) turn.copy(localOnly = true) else turn).sortedBy { it.at } }
         touch(turn.date)
     }
 
@@ -204,6 +207,18 @@ class Diary(private val dir: File, legacyTurns: File, legacyPhotos: File) {
         val all = _turns.value.filter { it.conversation == conversation }
         val upTo = before?.let { id -> all.indexOfFirst { it.interactionId == id }.takeIf { it >= 0 } } ?: all.size
         return all.take(upTo).filter { it.answered || it.actions.isNotEmpty() }
+    }
+
+    /** History for a model, unlike UI history. A local turn can only be included for a current turn pinned to the phone. */
+    internal fun modelPast(current: TurnRecord): List<TurnRecord> =
+        past(current.conversation, before = current.interactionId).filter { current.localOnly || it.shareableContext }
+
+    internal fun modelConversations(except: String): List<List<TurnRecord>> =
+        conversations(except).map { turns -> turns.filter { it.shareableContext } }.filter { it.isNotEmpty() }
+
+    internal fun summaryTurns(date: LocalDate): List<TurnRecord> = turns.value.filter {
+        it.date == date && it.shareableContext && it.note == null && it.answer.isNotBlank() &&
+            (it.problem.isEmpty() || it.problem == ANSWER_TOO_LATE || it.problem == ANSWER_CUT_SHORT)
     }
 
     // One cut short was heard in part, and what comes next may be about it.
@@ -347,6 +362,8 @@ class Diary(private val dir: File, legacyTurns: File, legacyPhotos: File) {
     }
 }
 
+private val TurnRecord.shareableContext: Boolean get() = !localOnly && !offline
+
 /** The day a turn was asked, on this phone's clock. */
 val TurnRecord.date: LocalDate get() = dayOf(at)
 
@@ -362,7 +379,7 @@ private fun TurnRecord.toJson(): JSONObject = JSONObject()
                 if (it.errand.isNotEmpty()) put("errand", it.errand).put("ended", it.ended).put("result", it.result).put("said", it.said)
             }
     }))
-    .put("closes", closes).put("from", from).put("offline", offline)
+    .put("closes", closes).put("from", from).put("offline", offline).put("localOnly", localOnly)
     .apply { note?.let { put("note", JSONObject().put("words", it.words).put("lengthMs", it.lengthMs).put("state", it.state.name)) } }
 
 private fun turnFrom(o: JSONObject): TurnRecord? = runCatching {
@@ -383,6 +400,8 @@ private fun turnFrom(o: JSONObject): TurnRecord? = runCatching {
         closes = o.optBoolean("closes"),
         from = o.optString("from"),
         offline = o.optBoolean("offline"),
+        // Older files identify offline fallback turns but carry no provenance for explicitly-selected phone models.
+        localOnly = o.optBoolean("localOnly") || o.optBoolean("offline"),
         note = o.optJSONObject("note")?.let {
             VoiceNote(it.optString("words"), it.optLong("lengthMs"), runCatching { NoteState.valueOf(it.optString("state")) }.getOrDefault(NoteState.DONE))
         },

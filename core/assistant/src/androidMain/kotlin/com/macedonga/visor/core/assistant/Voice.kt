@@ -30,7 +30,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * Text to what the glasses play: the phone's own TextToSpeech, resampled to 48 kHz mono, encoded
  * to raw Opus packets by the platform encoder.
  */
-class Voice(private val context: Context) : SpeechOut {
+class Voice(private val context: Context, private val localOnly: () -> Boolean = { false }) : SpeechOut {
 
     private val lock = Mutex()
     private var tts: TextToSpeech? = null
@@ -40,9 +40,12 @@ class Voice(private val context: Context) : SpeechOut {
         selectLanguage(ready(), locale)
     }
 
-    override suspend fun speak(text: String, locale: Locale): List<OpusPacket> = lock.withLock {
+    override suspend fun speak(text: String, locale: Locale) = packets(text, locale, localOnly())
+    override suspend fun speakOffline(text: String, locale: Locale) = packets(text, locale, true)
+
+    private suspend fun packets(text: String, locale: Locale, offline: Boolean): List<OpusPacket> = lock.withLock {
         val wav = File(context.cacheDir, "assistant-tts.wav")
-        synthesize(text, locale, wav)
+        synthesize(text, locale, wav, offline)
         withContext(Dispatchers.Default) {
             val pcm = parseWav(wav.readBytes())
             encodeOpus(resample(pcm.samples, pcm.rate, 48_000))
@@ -57,7 +60,7 @@ class Voice(private val context: Context) : SpeechOut {
 
     /** The language [text] is written in when it clearly differs from [fallback], so a multilingual reply speaks in its own tongue. */
     override suspend fun languageOf(text: String, fallback: Locale): Locale = withContext(Dispatchers.Default) {
-        if (text.isBlank()) return@withContext fallback
+        if (localOnly() || text.isBlank()) return@withContext fallback
         val scripts = text.codePoints().mapToObj(Character.UnicodeScript::of).toArray()
         when {
             scripts.any { it == Character.UnicodeScript.HIRAGANA || it == Character.UnicodeScript.KATAKANA } ->
@@ -89,9 +92,18 @@ class Voice(private val context: Context) : SpeechOut {
         }.getOrDefault(fallback)
     }
 
-    private suspend fun synthesize(text: String, locale: Locale, out: File) {
+    private suspend fun synthesize(text: String, locale: Locale, out: File, offline: Boolean) {
         val engine = ready()
-        if (engine.isLanguageAvailable(locale) >= TextToSpeech.LANG_AVAILABLE) engine.language = locale
+        if (offline || localOnly()) {
+            val offlineVoice = engine.voices.orEmpty().filter {
+                !it.isNetworkConnectionRequired && it.locale.language == locale.language &&
+                    TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
+            }.sortedWith(compareByDescending<android.speech.tts.Voice> { it.locale == locale }.thenByDescending { it.quality }
+                .thenBy { it.name }).firstOrNull()
+            check(offlineVoice != null && engine.setVoice(offlineVoice) == TextToSpeech.SUCCESS) {
+                "Install an offline voice for this language in Android text-to-speech settings; the answer is available in Visor"
+            }
+        } else if (engine.isLanguageAvailable(locale) >= TextToSpeech.LANG_AVAILABLE) engine.language = locale
         val id = UUID.randomUUID().toString()
         val done = CompletableDeferred<Boolean>().also { pending[id] = it }
         out.delete()
