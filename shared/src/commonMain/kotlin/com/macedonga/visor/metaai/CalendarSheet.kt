@@ -19,6 +19,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -64,12 +66,24 @@ internal fun CalendarSheet(
     onDismiss: () -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
+    var kind by remember { mutableStateOf(DiaryKind.ALL) }
     val focus = remember { FocusRequester() }
     VisorSheet(onDismiss) {
         SearchField(query, { query = it }, stringResource(Res.string.meta_ai_search), Modifier.padding(horizontal = 16.dp).focusRequester(focus))
         if (search) LaunchedEffect(Unit) { focus.requestFocus() }
-        Crossfade(query.isBlank(), label = "calendar") { browsing ->
-            if (browsing) Month(turns, shownDay, onDay) else Results(turns, query.trim(), onTurn)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (option in DiaryKind.entries) {
+                val label = when (option) {
+                    DiaryKind.ALL -> Res.string.diary_kind_all
+                    DiaryKind.NOTES -> Res.string.diary_kind_notes
+                    DiaryKind.PHOTOS -> Res.string.diary_kind_photos
+                    DiaryKind.OFFLINE -> Res.string.diary_kind_offline
+                }
+                FilterChip(selected = kind == option, onClick = { kind = option }, label = { Text(stringResource(label)) })
+            }
+        }
+        Crossfade(query.isBlank() && kind == DiaryKind.ALL, label = "calendar") { browsing ->
+            if (browsing) Month(turns, shownDay, onDay) else Results(turns, query.trim(), kind, onTurn)
         }
     }
 }
@@ -152,10 +166,13 @@ private fun Month(turns: List<TurnRecord>, shownDay: LocalDate?, onDay: (LocalDa
 }
 
 @Composable
-private fun Results(turns: List<TurnRecord>, query: String, onTurn: (TurnRecord) -> Unit) {
+private fun Results(turns: List<TurnRecord>, query: String, kind: DiaryKind, onTurn: (TurnRecord) -> Unit) {
     val colors = Visor.colors
-    val found = remember(turns, query) {
-        turns.asReversed().asSequence().filter { it.question.contains(query, true) || it.answer.contains(query, true) || it.note?.words.orEmpty().contains(query, true) }.take(MAX_RESULTS).toList()
+    val found = remember(turns, query, kind) {
+        turns.asReversed().filter { turn ->
+            kind.accepts(turn.note != null, turn.image.isNotBlank(), turn.offline) &&
+                diaryMatches(query, turn.question, turn.answer, turn.note?.words.orEmpty())
+        }
     }
     if (found.isEmpty()) {
         Text(
@@ -170,10 +187,10 @@ private fun Results(turns: List<TurnRecord>, query: String, onTurn: (TurnRecord)
         items(found, key = { it.interactionId }) { turn ->
             Column(Modifier.fillMaxWidth().clickable { onTurn(turn) }.padding(horizontal = SIDE, vertical = 12.dp)) {
                 Text(dayTitle(turn.date) + " · " + clockTime(turn.at), style = Visor.type.label, color = colors.textTertiary)
-                Text(marked(turn.questionWords(), query), style = Visor.type.body, color = colors.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
-                val under = turn.note?.words?.takeIf { !turn.answer.contains(query, true) } ?: turn.answer
+                Text(marked(diaryExcerpt(turn.questionWords(), query), query), style = Visor.type.body, color = colors.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                val under = turn.note?.words?.takeIf { it.isNotBlank() && (turn.answer.isBlank() || (query.isNotBlank() && !turn.answer.contains(query, true))) } ?: turn.answer
                 if (under.isNotEmpty()) {
-                    Text(marked(under, query), style = Visor.type.body, color = colors.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(marked(diaryExcerpt(under, query), query), style = Visor.type.body, color = colors.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -183,6 +200,7 @@ private fun Results(turns: List<TurnRecord>, query: String, onTurn: (TurnRecord)
 /** [text] with every [query] in it picked out. */
 @Composable
 private fun marked(text: String, query: String): AnnotatedString {
+    if (query.isBlank()) return AnnotatedString(text)
     val mark = SpanStyle(color = Visor.colors.textPrimary, background = Visor.colors.control)
     return buildAnnotatedString {
         var from = 0
@@ -196,5 +214,3 @@ private fun marked(text: String, query: String): AnnotatedString {
         append(text.substring(from))
     }
 }
-
-private const val MAX_RESULTS = 60
