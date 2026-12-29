@@ -3010,15 +3010,17 @@ class Assistant(
 
     /** Travel requests have no cloud route, tool access, conversation history or diary write. */
     suspend fun askTravel(question: String, photoId: String?): String {
-        check(store.config.value.localOnly) { "Select On this phone before using travel AI" }
-        val image = photoId?.let { id ->
-            check(store.config.value.vision) { "Enable vision for photo questions" }
-            val turn = checkNotNull(diary.turn(id)) { "The selected diary photo was deleted" }
-            checkNotNull(photoOf(turn)) { "The selected diary photo is unavailable" }
-        }
+        fun selection() = store.config.value.let { TravelSelection(it.localOnly, it.onPhone, it.vision) }
+        val selected = selection()
         return withTimeout(PHONE_BUDGET_MS) {
-            brain.answer(question, phoneLocale(), image = image, audience = Audience.PHONE,
-                onlyOnPhone = true, budgetMs = PHONE_BUDGET_MS).text
+            answerTravelLocal(brain.onPhone, selected, ::selection, question, photoId?.let { id ->
+                suspend {
+                    withContext(Dispatchers.Default) {
+                        val turn = checkNotNull(diary.turn(id)) { "The selected diary photo was deleted" }
+                        checkNotNull(photoOf(turn)) { "The selected diary photo is unavailable" }
+                    }
+                }
+            })
         }
     }
 
