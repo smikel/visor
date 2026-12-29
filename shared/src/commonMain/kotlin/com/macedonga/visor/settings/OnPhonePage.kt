@@ -25,7 +25,7 @@ import com.macedonga.visor.ui.stringResource
 
 /** The models that answer on the phone itself, and whether they stand in for the provider without internet. */
 @Composable
-fun OnPhonePage(model: AssistantSettings) {
+fun OnPhonePage(model: AssistantSettings, localQuestions: (@Composable (PhoneModel?) -> Unit)? = null) {
     val phone = model.onPhone
     val states by phone.state.collectAsStateWithLifecycle()
     val config by model.store.config.collectAsStateWithLifecycle()
@@ -37,6 +37,12 @@ fun OnPhonePage(model: AssistantSettings) {
     }
     Box(Modifier.fillMaxSize()) {
         SettingsPage(stringResource(Res.string.on_phone_title)) {
+            localQuestions?.let { questions ->
+                item(key = "local-questions") {
+                    val ready = phone.models.filter { states[it.id] == ModelState.Ready }
+                    questions(ready.firstOrNull { it.id == config.onPhone } ?: ready.firstOrNull())
+                }
+            }
             item(key = "models") {
                 Rows(
                     if (config.provider != Provider.PHONE && states[config.onPhone] == ModelState.Ready) row {

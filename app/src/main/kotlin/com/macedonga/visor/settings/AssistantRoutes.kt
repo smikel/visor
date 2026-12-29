@@ -45,6 +45,7 @@ class AssistantViewModel @Inject constructor(
     val muse: MuseAccount,
     val login: MetaLogin,
     val datebook: PhoneDatebook,
+    val localAlbum: dagger.Lazy<com.macedonga.visor.gallery.PhoneLibrary>,
 ) : ViewModel()
 
 /** The assistant's settings over the app's services, with Visor's own switches and the features of the assistant. */
@@ -88,7 +89,11 @@ fun AgentsScreen(open: (NavKey) -> Unit, model: AssistantViewModel = hiltViewMod
 
 /** The models that answer on the phone itself. */
 @Composable
-fun OnPhoneScreen(model: AssistantViewModel = hiltViewModel()) = OnPhonePage(remember(model) { AppAssistantSettings(model, null) })
+fun OnPhoneScreen(model: AssistantViewModel = hiltViewModel()) {
+    OnPhonePage(remember(model) { AppAssistantSettings(model, null) }) { ready ->
+        PrivateQuestionEntry(model.assistant.onPhone, ready, model.localAlbum::get)
+    }
+}
 
 @Composable
 fun AgentScreen(id: String, open: (NavKey) -> Unit, onGone: () -> Unit, model: AssistantViewModel = hiltViewModel()) {

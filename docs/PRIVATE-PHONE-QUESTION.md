@@ -1,0 +1,15 @@
+# Private questions on Android
+
+**What is different?** Original Visor already ships a real LiteRT-LM text/vision engine and a downloadable Gemma 4 E2B model. This fork adds a separate typed entry that only calls that engine. It does not replace your active voice assistant or require an OpenAI key, server or Google AI subscription.
+
+1. In **Settings → Meta AI**, open the model settings for **On this phone**. If necessary select the on-phone provider to reach them, download the model over Wi-Fi, and wait for **Ready**. The download is 2,481,831,936 bytes and the downloader also requires spare disk space. A 64-bit Android device with sufficient memory is required. You can restore your usual provider after setup.
+2. Tap **Ask privately on this phone**. Type a question. Optionally select **Choose an imported photo** and tap the thumbnail of a still you already imported from the glasses into Visor's local album. No import is started by this screen. The selected still is used once.
+3. Tap **Ask**. No Internet connection is required for this question. The question and answer are not added to your diary. Closing the dialog, leaving the page or backgrounding the app discards its contents. An unsupported model, missing photo, cancellation or inference failure does not retry through a cloud provider.
+
+This entry does not listen to the mic, speak, run tools, read ambient frames or automatically reuse an old photo. It is not a claim that the rest of the app, the system keyboard, or a separately configured voice assistant does not use a network. The local model can misidentify details; review important answers yourself.
+
+## Acceptance checks
+
+- JVM: `./gradlew :app:testDebugUnitTest --tests '*PrivateQuestionTest'`. Runs the same request builder and local route that the button calls, with a recording local test double: eligible text/stills, no implicit previous image, refusal without a ready model, invalid inputs, no tool execution or remote retries, and cancellation. This does not benchmark or validate the native model.
+- Device: install a fork-compatible signed build using the project's documented instructions. With a supported phone and installed model, enable airplane mode and disable Wi-Fi. Ask a new typed question, optionally choose an already imported photo with a known distinguishing detail and ask about it. Confirm the next text-only turn has no photo, closing clears it, and stopping inference returns control. Remove the model and confirm the entry is unavailable. Test the previous voice provider separately with its normal network settings. Never uninstall a paired release merely to try an independently signed debug APK.
+- Provenance: [original Android phone engine](https://github.com/macedonga/visor/blob/8153f757d82b3ccc116d7f56eef4a3692006bf1b/core/assistant/src/androidMain/kotlin/com/macedonga/visor/core/assistant/LiteModel.kt), [upstream pinned model and downloader](https://github.com/macedonga/visor/blob/8153f757d82b3ccc116d7f56eef4a3692006bf1b/core/assistant/src/androidMain/kotlin/com/macedonga/visor/core/assistant/PhoneModels.kt). No model weights or Apple implementation are copied into the fork.

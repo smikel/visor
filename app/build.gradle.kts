@@ -60,6 +60,9 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+    // Local JVM tests need a real JSON implementation rather than Android's stub.
+    testImplementation("org.json:json:20250517")
     implementation(project(":core:design"))
     implementation(project(":core:protocol"))
     implementation(project(":core:transport"))

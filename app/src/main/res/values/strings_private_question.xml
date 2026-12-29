@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_ask">Ask privately on this phone</string>
+    <string name="local_explainer">Type a question, or choose an imported glasses photo. No cloud, tools or diary.</string>
+    <string name="local_setup">An installed, ready phone model is required. Check the models below.</string>
+    <string name="local_mode">%1$s answers on this phone. Closing clears this question and answer.</string>
+    <string name="local_question">Your question</string>
+    <string name="local_hide">Hide photos</string>
+    <string name="local_attach">Choose an imported photo</string>
+    <string name="local_attached">Selected photo: %1$s</string>
+    <string name="local_detach">Remove photo</string>
+    <string name="local_reading">Loading local album…</string>
+    <string name="local_no_photos">No imported photos here yet. Import a still from the glasses, or ask with text alone.</string>
+    <string name="local_thinking">Answering on this phone…</string>
+    <string name="local_bad_input">Enter a shorter, nonempty question.</string>
+    <string name="local_bad_photo">This local photo could not be used. Choose another or remove it.</string>
+    <string name="local_failed">The phone model could not answer. No cloud service was tried.</string>
+    <string name="local_submit">Ask</string>
+</resources>
