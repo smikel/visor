@@ -14,6 +14,7 @@
     <string name="travel_photo">Selected diary photo</string>
     <string name="travel_use_photo">Ask offline about photo</string>
     <string name="travel_remove_photo">Remove photo</string>
+    <string name="travel_vision_disabled">This photo requires vision. Remove the photo or enable vision in assistant settings.</string>
     <string name="travel_missing_photo">Photo no longer available.</string>
     <string name="travel_translate">Translate sign or menu</string>
     <string name="travel_landmark">Explain landmark</string>
