@@ -2,7 +2,8 @@
 # provided by SignPath.io, the certificate by SignPath Foundation. With the policy none, the MSI stays unsigned.
 #
 # Run it by hand to try the signing with SignPath's test certificate; nothing is published. It runs so too when this
-# file changes, so a branch can try it before main has the workflow to run by hand. release.yml calls it for a version
+# file changes. The upstream repository can still request SignPath signing. Fork branch builds default to
+# an explicitly unsigned test MSI; no signing token or certificate is needed. release.yml calls it for a version
 # tag with the policy it names: release-signing waits for the signing request to be approved in SignPath.
 #
 # Secret: SIGNPATH_API_TOKEN, the API token of SignPath's CI user for the Visor [OSS] organization.
@@ -26,8 +27,8 @@ on:
         default: 0.0.1
       signing-policy:
         type: choice
-        options: [test-signing, release-signing, none]
-        default: test-signing
+        options: [auto, test-signing, release-signing, none]
+        default: auto
   # Branches only: a version tag gets its Windows build from release.yml.
   push:
     branches: ["**"]
@@ -45,12 +46,46 @@ jobs:
     defaults:
       run:
         shell: bash
-    # A push brings no inputs: a made-up version, signed with the test certificate.
+    # A push brings no inputs. Upstream tests signing; a fork makes a labelled unsigned test build.
     env:
       VERSION: ${{ inputs.version || '0.0.1' }}
-      POLICY: ${{ inputs.signing-policy || 'test-signing' }}
+      REQUESTED_POLICY: ${{ inputs.signing-policy || 'auto' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Resolve Windows signing policy
+        env:
+          SIGNING_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+        run: |
+          policy="$REQUESTED_POLICY"
+          if [[ "$policy" == auto ]]; then
+            if [[ "$GITHUB_REPOSITORY" == macedonga/visor ]]; then
+              policy=test-signing
+            else
+              policy=none
+            fi
+          fi
+          case "$policy" in
+            none|test-signing|release-signing) ;;
+            *) echo "Unsupported signing policy" >&2; exit 1 ;;
+          esac
+          if [[ "$policy" != none && -z "${SIGNING_TOKEN:-}" ]]; then
+            echo "Signing was requested, but SIGNPATH_API_TOKEN is not configured. For a test build, choose none." >&2
+            exit 1
+          fi
+          # Never remove the signed release workflow's required artifact contract.
+          unsigned_test=false
+          if [[ "$policy" == none && "$GITHUB_WORKFLOW" == Windows && "$GITHUB_REPOSITORY" != macedonga/visor ]]; then
+            unsigned_test=true
+          fi
+          {
+            echo "POLICY=$policy"
+            echo "UNSIGNED_TEST=$unsigned_test"
+          } >> "$GITHUB_ENV"
+          if [[ "$unsigned_test" == true ]]; then
+            echo "### Unsigned Windows test build" >> "$GITHUB_STEP_SUMMARY"
+            echo "This artifact is not code-signed and is not an official release." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Work out the version
         id: version
@@ -87,7 +122,9 @@ jobs:
       - name: Name the MSI
         run: |
           mkdir -p dist
-          cp desktop/build/compose/binaries/main/msi/*.msi "dist/visor-desktop-$VERSION.msi"
+          suffix=""
+          if [[ "$UNSIGNED_TEST" == true ]]; then suffix="-unsigned-test"; fi
+          cp desktop/build/compose/binaries/main/msi/*.msi "dist/visor-desktop-$VERSION$suffix.msi"
 
       - name: Keep the unsigned MSI for SignPath
         if: env.POLICY != 'none'
@@ -139,6 +176,7 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: visor-desktop-windows
+          name: ${{ env.UNSIGNED_TEST == 'true' && 'visor-desktop-unsigned-test' || 'visor-desktop-windows' }}
           path: signed/visor-desktop-*
+          if-no-files-found: error
           retention-days: 7
