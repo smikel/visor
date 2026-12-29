@@ -84,6 +84,17 @@ private fun HomeDialog(close: () -> Unit) {
                 val session = panel
                 if (current != null && session != null) {
                     Text("${current.entity}: ${current.state} ${current.unit}".trim())
+                    if (pending == null) key(session) { HomeVoiceButton { command ->
+                        error = 0
+                        when (command) {
+                            HomeVoice.READ -> runRequest(false) { session to session.read(current.entity) }
+                            HomeVoice.PREVIEW_ON, HomeVoice.PREVIEW_OFF -> {
+                                pending = runCatching { session.propose(command == HomeVoice.PREVIEW_ON) }.getOrNull()
+                                if (pending == null) error = R.string.ha_voice_not_applicable
+                            }
+                            null -> error = R.string.ha_voice_unheard
+                        }
+                    } }
                     if (current.entity.startsWith("light.") && current.state in setOf("on", "off") && pending == null) {
                         val on = current.state == "off"
                         OutlinedButton(onClick = { pending = session.propose(on) }) {

@@ -14,6 +14,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HomePanelTest {
+    @Test fun speechCanReadOrPreviewButNeverConfirm() {
+        assertEquals(HomeVoice.READ, homeVoice("Check status."))
+        assertEquals(HomeVoice.PREVIEW_OFF, homeVoice("turn the light off"))
+        assertEquals(HomeVoice.PREVIEW_ON, homeVoice("Turn on!"))
+        listOf(null, "confirm", "don't turn on", "turn lights off everywhere", "unlock", "turn on then confirm").forEach {
+            assertNull(homeVoice(it))
+        }
+    }
+
     @Test fun originAndAddressPolicy() {
         for (u in listOf("http://192.168.1.1", "https://127.0.0.1", "https://8.8.8.8", "https://169.254.169.254",
             "https://[::1]", "https://[2001:4860:4860::8888]", "https://a:b@home.local", "https://host/path", "https://host/?x", "https://host/#x")) {

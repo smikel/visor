@@ -14,4 +14,9 @@
     <string name="ha_confirm_on">Turn on %1$s at %2$s?</string>
     <string name="ha_confirm_off">Turn off %1$s at %2$s?</string>
     <string name="ha_send">Confirm change</string>
+    <string name="ha_voice_start">Speak a local command</string>
+    <string name="ha_voice_finish">Finish speaking</string>
+    <string name="ha_voice_help">Say “read state”, “turn light on” or “turn light off”, then finish. Light changes still need your tap.</string>
+    <string name="ha_voice_unheard">Command not recognised on this phone. Check that offline English speech is installed, or use the buttons.</string>
+    <string name="ha_voice_not_applicable">That change does not apply to the currently selected light and state.</string>
 </resources>
