@@ -1,0 +1,15 @@
+# Choosing a model, without losing privacy
+
+In Android Visor's **On this phone** model page:
+
+- **Ask privately on this phone** remains unchanged in scope; downloaded Gemma answers the current typed question and optional explicitly selected still. It cannot escalate any of that input or its answer.
+- **Which model should I use?** recommends a ready on-device model for Quick tasks, requires a ready vision-capable local model for Photo tasks, and recommends the configured online provider as an *option* for Detailed tasks when it is available and consented to. It uses the task category and model availability, not a content classifier, not an external router and not a prediction of which model will perform best.
+- **New online question** opens an empty separate composer, names the recipient and model, and sends only the new text when the person explicitly taps Send online. Provider/account/model settings and existing consent are rechecked at dispatch; changed settings disable the request. This route offers no search, diary, local files, camera, tool access, agent, or alternate provider; a failed request is reported, not rerouted. The configured provider may have its own billing/retention. There is deliberately no "send this private turn to the cloud" button.
+- Model downloads and deletion remain on the existing model page. Device capacity reports real RAM total/available, current free space in model storage, and downloaded model size. Android low-memory status is a warning rather than a prediction of inference success.
+- A successful typed answer (local or online) displays elapsed wall-clock time in seconds and characters returned, including initialization/reading time. It is measured for that particular answer, not advertised tokens per second or a forecast for the Pixel. No prompt or answer text goes to measurement logs.
+
+This is a user-directed choice for fresh typed questions, not automatic routing of hands-free or existing assistant turns. The normal provider selection, offline fallback setting and strict local voice protections are unchanged.
+
+## Validation
+
+Run `./gradlew :app:testDebugUnitTest --tests '*QuestionRouteTest' --tests '*PrivateQuestionTest'`. Direct Kotlin JVM validation of these same production request/dispatch functions passed all 7 JUnit cases with a recording endpoint callback; it proves no send with changed config, missing consent, unconfigured/unsupported provider or bad text; no alternate call after failure; all combinations of quick/photo/reasoning availability; previous private entry tests. It does not connect to a real online service or prove Android UI behavior. On a device, try all task categories with and without a ready model. Open a private photo question with airplane mode, verify the timing is displayed after a real answer, then close; open New online question and confirm it is empty; check recipient, deliberately type a generic new question and send only on an authorized configured account. Test denied consent, disconnect and provider failure independently using test settings.

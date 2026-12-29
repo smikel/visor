@@ -155,7 +155,7 @@ fun clipFrame(fd: FileDescriptor, offset: Long, length: Long, us: Long): Bitmap?
 
 /** [source] straightened by the edit's angle and cut to its crop, at the source's own resolution. */
 fun develop(source: Bitmap, edit: Edit): Bitmap {
-    if (edit.angle == 0f && edit.crop == Edit.FULL) return source
+    if (edit.angle == 0f && edit.crop == Edit.FULL && edit.tone == PhotoTone.NONE) return source
     val w = source.width.toFloat()
     val h = source.height.toFloat()
     val (l, t, r, b) = edit.crop
@@ -166,7 +166,10 @@ fun develop(source: Bitmap, edit: Edit): Bitmap {
         postScale(scale, scale, w / 2, h / 2)
         postTranslate(-l * w, -t * h)
     }
-    Canvas(out).drawBitmap(source, matrix, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+    val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG).apply {
+        if (edit.tone != PhotoTone.NONE) colorFilter = android.graphics.ColorMatrixColorFilter(edit.tone.matrix())
+    }
+    Canvas(out).drawBitmap(source, matrix, paint)
     return out
 }
 

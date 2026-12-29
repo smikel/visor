@@ -2,6 +2,8 @@ package com.macedonga.visor.gallery
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -30,6 +32,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -48,6 +51,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
@@ -60,6 +65,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
@@ -68,6 +74,9 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.macedonga.visor.core.design.Visor
 import com.macedonga.visor.core.media.Edit
+import com.macedonga.visor.core.media.FilmLook
+import com.macedonga.visor.core.media.PhotoTone
+import com.macedonga.visor.core.media.frameDetail
 import com.macedonga.visor.core.media.Kept
 import com.macedonga.visor.core.media.coverScale
 import com.macedonga.visor.res.*
@@ -85,10 +94,14 @@ import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
 /** Where the editor reads a photo's pictures and writes the photo again: each phone's own. */
 interface PhotoDarkroom {
+    val supportsTone: Boolean get() = false
+
     /** Every frame's time in a live photo's clip, in microseconds. */
     suspend fun frameTimes(kept: Kept): List<Long>
 
@@ -136,6 +149,9 @@ fun Editor(
     val scope = rememberCoroutineScope()
 
     var frameUs by remember { mutableStateOf(kept.edit.frameUs) }
+    var tone by remember(kept.handle) { mutableStateOf(kept.edit.tone) }
+    var colourTools by remember { mutableStateOf(false) }
+    val filter = remember(tone) { if (tone == PhotoTone.NONE) null else ColorFilter.colorMatrix(ColorMatrix(tone.matrix())) }
     var angle by remember { mutableFloatStateOf(kept.edit.angle) }
     var aspect by remember { mutableStateOf(Aspect.ORIGINAL) }
     var zoom by remember { mutableFloatStateOf(1f) }
@@ -186,7 +202,7 @@ fun Editor(
         return listOf(cx - cw / 2f, cy - ch / 2f, cx + cw / 2f, cy + ch / 2f)
     }
     val crop = cropOf()
-    val edit = Edit(frameUs, (angle * 10).roundToInt() / 10f, crop.map { (it * 10000).roundToInt() / 10000f })
+    val edit = Edit(frameUs, (angle * 10).roundToInt() / 10f, crop.map { (it * 10000).roundToInt() / 10000f }, tone)
     val changed = edit != kept.edit
     LaunchedEffect(edit) { failed = false }
     var discarding by remember { mutableStateOf(false) }
@@ -210,6 +226,7 @@ fun Editor(
                     modifier = Modifier.clip(RoundedCornerShape(50)).clickable {
                         haptics.toggle()
                         frameUs = null
+                        tone = PhotoTone.NONE
                         angle = 0f
                         aspect = Aspect.ORIGINAL
                         zoom = 1f
@@ -283,7 +300,7 @@ fun Editor(
                         scale(cover, cover, Offset(w / 2f, h / 2f))
                         scale(sx, sx, Offset.Zero)
                     }) {
-                        drawImage(image, dstSize = IntSize(image.width, image.height), filterQuality = FilterQuality.Medium)
+                        drawImage(image, dstSize = IntSize(image.width, image.height), filterQuality = FilterQuality.Medium, colorFilter = filter)
                     }
                     val outside = Path().apply {
                         fillType = PathFillType.EvenOdd
@@ -304,51 +321,112 @@ fun Editor(
             }
         }
 
-        if (kept.clipBytes > 0) {
-            FrameStrip(
-                strip,
-                picked = frameUs?.let { us -> times.indexOfFirst { it >= us }.takeIf { it >= 0 } },
-                still = times.indexOfFirst { it >= kept.keyFrameUs }.takeIf { it >= 0 },
-                onScrub = { i ->
-                    if (i != scrubbing) haptics.tick(0.25f)
-                    scrubbing = i
-                },
-                onPick = { i ->
-                    scrubbing = null
-                    val still = times.indexOfFirst { it >= kept.keyFrameUs }
-                    frameUs = if (i == still) null else times.getOrNull(i)
-                },
-                modifier = Modifier.padding(top = 12.dp),
-            )
+        if (darkroom.supportsTone) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Pills(listOf(false to stringResource(Res.string.editor_frame_and_crop), true to stringResource(Res.string.editor_colour)), colourTools) { colourTools = it }
+            }
         }
-
-        AngleDial(
-            angle = angle,
-            sensor = roll,
-            onAngle = { next ->
-                if (floor(next) != floor(angle)) haptics.tick(if (next.roundToInt() == 0) 0.7f else 0.25f)
-                angle = next
-            },
-            onLevel = {
-                roll?.let {
-                    haptics.done()
-                    angle = it.coerceIn(-MAX_ANGLE, MAX_ANGLE)
+        if (colourTools) {
+            ToneTools(tone) { tone = it }
+        } else {
+            if (kept.clipBytes > 0) {
+                val suggested by produceState<Int?>(null, strip, times) {
+                    value = if (strip.size < 2 || strip.size != times.size) null else withContext(Dispatchers.Default) {
+                        // A suggestion only: the wearer chooses whether to apply it.
+                        try {
+                            val w = strip.first().width
+                            val h = strip.first().height
+                            if (strip.any { it.width != w || it.height != h } || w <= 2 || h <= 2 || w.toLong() * h > 2_000_000) null
+                            else {
+                                val pixels = IntArray(w * h)
+                                val scores = strip.map { frame -> frame.readPixels(pixels); frameDetail(pixels, w, h) }
+                                scores.indices.maxByOrNull { scores[it] }?.takeIf { scores[it] > scores.min() + 0.1 }
+                            }
+                        } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+                    }
                 }
-            },
-            modifier = Modifier.padding(top = 14.dp),
-        )
+                suggested?.let { i ->
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        ActionPill(stringResource(Res.string.editor_try_sharp), {
+                            scrubbing = null
+                            frameUs = if (i == times.indexOfFirst { it >= kept.keyFrameUs }) null else times.getOrNull(i)
+                        })
+                    }
+                }
+                FrameStrip(
+                    strip,
+                    picked = frameUs?.let { us -> times.indexOfFirst { it >= us }.takeIf { it >= 0 } },
+                    still = times.indexOfFirst { it >= kept.keyFrameUs }.takeIf { it >= 0 },
+                    onScrub = { i ->
+                        if (i != scrubbing) haptics.tick(0.25f)
+                        scrubbing = i
+                    },
+                    onPick = { i ->
+                        scrubbing = null
+                        val still = times.indexOfFirst { it >= kept.keyFrameUs }
+                        frameUs = if (i == still) null else times.getOrNull(i)
+                    },
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+            }
 
-        Box(Modifier.fillMaxWidth().padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
-            Pills(Aspect.entries.map { it to it.label() }, aspect) { a ->
-                haptics.tick(0.4f)
-                aspect = a
-                zoom = 1f
+            AngleDial(
+                angle = angle,
+                sensor = roll,
+                onAngle = { next ->
+                    if (floor(next) != floor(angle)) haptics.tick(if (next.roundToInt() == 0) 0.7f else 0.25f)
+                    angle = next
+                },
+                onLevel = {
+                    roll?.let {
+                        haptics.done()
+                        angle = it.coerceIn(-MAX_ANGLE, MAX_ANGLE)
+                    }
+                },
+                modifier = Modifier.padding(top = 14.dp),
+            )
+
+            Box(Modifier.fillMaxWidth().padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
+                Pills(Aspect.entries.map { it to it.label() }, aspect) { a ->
+                    haptics.tick(0.4f)
+                    aspect = a
+                    zoom = 1f
+                }
             }
         }
     }
 
     if (discarding) {
         ConfirmSheet(stringResource(Res.string.editor_discard_title), null, stringResource(Res.string.editor_discard), onCancel, { discarding = false }, dismiss = stringResource(Res.string.editor_keep))
+    }
+}
+
+/** Compact controls keep a usable preview instead of stacking several sliders on a phone. */
+@Composable
+private fun ToneTools(tone: PhotoTone, onTone: (PhotoTone) -> Unit) {
+    var control by remember { mutableStateOf(0) }
+    val labels = listOf(stringResource(Res.string.editor_exposure), stringResource(Res.string.editor_contrast), stringResource(Res.string.editor_warmth))
+    val ranges = listOf(-4..4, -50..50, -50..50)
+    val values = listOf(tone.brightness, tone.contrast, tone.warmth)
+    val range = ranges[control]
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
+            Pills(listOf(FilmLook.NATURAL to stringResource(Res.string.editor_natural), FilmLook.POSTCARD to stringResource(Res.string.editor_postcard), FilmLook.FADED to stringResource(Res.string.editor_faded), FilmLook.MONO to stringResource(Res.string.editor_mono)), tone.look) { onTone(tone.copy(look = it)) }
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+            Pills(labels.mapIndexed { i, label -> i to label }, control) { control = it }
+        }
+        val readout = if (control == 0) "${values[control] / 4.0} EV" else "${values[control]}%"
+        Text(readout, style = Visor.type.label, color = Visor.colors.textPrimary)
+        Slider(value = values[control].toFloat(), onValueChange = { raw ->
+            val x = raw.roundToInt()
+            onTone(when (control) {
+                0 -> tone.copy(brightness = x)
+                1 -> tone.copy(contrast = x)
+                else -> tone.copy(warmth = x)
+            })
+        }, valueRange = range.first.toFloat()..range.last.toFloat(), steps = if (control == 0) 7 else 0,
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = labels[control] })
     }
 }
 
@@ -460,8 +538,8 @@ private fun AngleDial(angle: Float, sensor: Float?, onAngle: (Float) -> Unit, on
 
 /** The largest rect of [ratio] inside [size] less [margin] all round, centred. */
 private fun frameRect(size: Size, ratio: Float, margin: Float): Rect {
-    val aw = size.width - 2 * margin
-    val ah = size.height - 2 * margin
+    val aw = (size.width - 2 * margin).coerceAtLeast(0f)
+    val ah = (size.height - 2 * margin).coerceAtLeast(0f)
     val fw = minOf(aw, ah * ratio)
     val fh = fw / ratio
     return Rect(Offset((size.width - fw) / 2f, (size.height - fh) / 2f), Size(fw, fh))

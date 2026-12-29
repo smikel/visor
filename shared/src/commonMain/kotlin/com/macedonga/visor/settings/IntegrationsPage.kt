@@ -71,7 +71,7 @@ import kotlinx.coroutines.launch
  * opens the server's own page.
  */
 @Composable
-fun IntegrationsPage(hub: McpHub, open: (PlaceKey) -> Unit) {
+fun IntegrationsPage(hub: McpHub, open: (PlaceKey) -> Unit, localPanel: (@Composable () -> Unit)? = null) {
     val servers by hub.store.servers.collectAsStateWithLifecycle()
     val statuses by hub.status.collectAsStateWithLifecycle()
     var adding by rememberSaveable { mutableStateOf(false) }
@@ -81,6 +81,7 @@ fun IntegrationsPage(hub: McpHub, open: (PlaceKey) -> Unit) {
         onPauseOrDispose { }
     }
     SettingsPage(stringResource(Res.string.mcp_title)) {
+        if (localPanel != null) item(key = "local-home") { localPanel() }
         item(key = "servers") {
             Rows(
                 *servers.map { s -> @Composable { ServerRow(s, statuses[s.id]) { open(IntegrationKey(s.id)) } } }.toTypedArray(),

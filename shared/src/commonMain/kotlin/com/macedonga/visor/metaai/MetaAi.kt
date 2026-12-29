@@ -37,6 +37,7 @@ interface MetaAi {
     /** The conversation a question asked now goes on, while one is still open. */
     fun openConversation(): String?
     fun ask(question: String, conversation: String?)
+    suspend fun askTravel(question: String, photoId: String?): String = error("Travel AI unavailable")
     fun askAgain(id: String)
     fun writeLines(date: LocalDate)
     fun delete(ids: Set<String>)
@@ -44,6 +45,8 @@ interface MetaAi {
     fun remember(text: String)
     fun forget(memory: Memory)
     fun unforget()
+    /** User-confirmed reminder for a completed note; no note text is passed to the reminders store. */
+    suspend fun remindAboutNote(id: String, minutes: Int): Boolean = false
     fun dropReminder(reminder: Reminder)
     fun restoreReminder()
 }

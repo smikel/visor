@@ -64,6 +64,7 @@ internal fun CalendarSheet(
     onDay: (LocalDate) -> Unit,
     onTurn: (TurnRecord) -> Unit,
     onDismiss: () -> Unit,
+    onTravelPhoto: ((TurnRecord) -> Unit)? = null,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var kind by remember { mutableStateOf(DiaryKind.ALL) }
@@ -83,7 +84,7 @@ internal fun CalendarSheet(
             }
         }
         Crossfade(query.isBlank() && kind == DiaryKind.ALL, label = "calendar") { browsing ->
-            if (browsing) Month(turns, shownDay, onDay) else Results(turns, query.trim(), kind, onTurn)
+            if (browsing) Month(turns, shownDay, onDay) else Results(turns, query.trim(), kind, onTurn, onTravelPhoto)
         }
     }
 }
@@ -166,11 +167,11 @@ private fun Month(turns: List<TurnRecord>, shownDay: LocalDate?, onDay: (LocalDa
 }
 
 @Composable
-private fun Results(turns: List<TurnRecord>, query: String, kind: DiaryKind, onTurn: (TurnRecord) -> Unit) {
+private fun Results(turns: List<TurnRecord>, query: String, kind: DiaryKind, onTurn: (TurnRecord) -> Unit, onTravelPhoto: ((TurnRecord) -> Unit)?) {
     val colors = Visor.colors
     val found = remember(turns, query, kind) {
         turns.asReversed().filter { turn ->
-            kind.accepts(turn.note != null, turn.image.isNotBlank(), turn.offline) &&
+            kind.accepts(turn.note != null, turn.image.isNotBlank(), (turn.localOnly || turn.offline) && turn.answer.isNotBlank()) &&
                 diaryMatches(query, turn.question, turn.answer, turn.note?.words.orEmpty())
         }
     }
@@ -188,6 +189,15 @@ private fun Results(turns: List<TurnRecord>, query: String, kind: DiaryKind, onT
             Column(Modifier.fillMaxWidth().clickable { onTurn(turn) }.padding(horizontal = SIDE, vertical = 12.dp)) {
                 Text(dayTitle(turn.date) + " · " + clockTime(turn.at), style = Visor.type.label, color = colors.textTertiary)
                 Text(marked(diaryExcerpt(turn.questionWords(), query), query), style = Visor.type.body, color = colors.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                if (turn.image.isNotBlank()) {
+                    val preview by rememberDiaryPhoto(turn.image, 160)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        preview?.let { androidx.compose.foundation.Image(it, stringResource(Res.string.travel_photo), Modifier.size(64.dp)) }
+                        if (onTravelPhoto != null) androidx.compose.material3.TextButton(onClick = { onTravelPhoto(turn) }) {
+                            Text(stringResource(Res.string.travel_use_photo))
+                        }
+                    }
+                }
                 val under = turn.note?.words?.takeIf { it.isNotBlank() && (turn.answer.isBlank() || (query.isNotBlank() && !turn.answer.contains(query, true))) } ?: turn.answer
                 if (under.isNotEmpty()) {
                     Text(marked(diaryExcerpt(under, query), query), style = Visor.type.body, color = colors.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)

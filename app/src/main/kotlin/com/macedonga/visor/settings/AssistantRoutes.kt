@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -13,6 +14,7 @@ import com.macedonga.visor.LoginKey
 import com.macedonga.visor.core.assistant.Assistant
 import com.macedonga.visor.core.assistant.AssistantConfig
 import com.macedonga.visor.core.assistant.AssistantConfigStore
+import com.macedonga.visor.core.assistant.service
 import com.macedonga.visor.core.assistant.ChatGptPlan
 import com.macedonga.visor.core.assistant.agents.AgentHub
 import com.macedonga.visor.core.assistant.mcp.McpHub
@@ -91,7 +93,12 @@ fun AgentsScreen(open: (NavKey) -> Unit, model: AssistantViewModel = hiltViewMod
 @Composable
 fun OnPhoneScreen(model: AssistantViewModel = hiltViewModel()) {
     OnPhonePage(remember(model) { AppAssistantSettings(model, null) }) { ready ->
-        PrivateQuestionEntry(model.assistant.onPhone, ready, model.localAlbum::get)
+        val selected = model.store.config.collectAsStateWithLifecycle().value
+        // Subscribe so a grant or revocation also refreshes this screen.
+        val consent = model.store.consent.collectAsStateWithLifecycle().value
+        val online = model.assistant.onPhone.online.collectAsStateWithLifecycle().value
+        GuidedQuestionEntry(model.assistant.onPhone, ready, model.localAlbum::get, selected, online,
+            allowed = consent[selected.service.id] == true, askOnline = model.assistant::askOnlineOnce)
     }
 }
 
@@ -106,7 +113,7 @@ class IntegrationsViewModel @Inject constructor(val hub: McpHub) : ViewModel()
 
 /** The servers whose tools the assistant uses. */
 @Composable
-fun IntegrationsScreen(open: (NavKey) -> Unit, model: IntegrationsViewModel = hiltViewModel()) = WithAssistantPhone { IntegrationsPage(model.hub, open) }
+fun IntegrationsScreen(open: (NavKey) -> Unit, model: IntegrationsViewModel = hiltViewModel()) = WithAssistantPhone { IntegrationsPage(model.hub, open) { com.macedonga.visor.home.HomePanelEntry() } }
 
 /** One server and what it needs. */
 @Composable

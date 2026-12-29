@@ -32,12 +32,17 @@ fun main(args: Array<String>) = runBlocking {
         println("PASS: text answered by the real model")
         // Identical question/anonymous byte attachment. Colour and shape are not given to the model.
         for (triangle in listOf(true, false)) {
-            val answer = ask.ask("pinned", "Describe the colour and shape of the object in this picture in one short sentence.") { jpeg(triangle) }
+            val prompt = "Describe the colour and shape of the object in this picture in one short sentence."
+            val selection = TravelSelection(true, "pinned", true)
+            // Exercise the new, independently isolated travel path too. The model still receives only the
+            // synthetic JPEG and one prompt (not a previous photo or diary context).
+            val answer = if (triangle) ask.ask("pinned", prompt) { jpeg(true) }
+            else answerTravelLocal(local, selection, { selection }, prompt) { jpeg(false) }
             val shape = if (triangle) "triang(?:le|ular)" else "circl(?:e|ular)|circular|round|disc|disk"
             val colour = if (triangle) "red|scarlet|crimson" else "blue|azure|cobalt"
             fun contains(words: String) = Regex("""\b(?:$words)\b""", RegexOption.IGNORE_CASE).containsMatchIn(answer)
             check(contains(shape) && contains(colour)) { "Incorrect synthetic image response: ${answer.take(180)}" }
-            println(if (triangle) "PASS: red triangle identified" else "PASS: blue circle identified")
+            println(if (triangle) "PASS: red triangle identified" else "PASS: blue circle identified via the travel route")
         }
     } finally { runtime.closeAfter() }
 }

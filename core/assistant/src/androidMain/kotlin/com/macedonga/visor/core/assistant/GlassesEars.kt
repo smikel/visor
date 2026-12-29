@@ -98,10 +98,12 @@ class GlassesEars(
                 !serviceAvailable() -> onProblem("this phone has no speech recognition")
                 else -> onProblem("speech recognition needs the microphone permission; allow it under Meta AI")
             }
+            main.post { close() } // Complete the same recognition lifecycle even without an installed service.
             return
         }
         decoder = runCatching { MicOpusDecoder(MediaOpusDecoder(), onProblem) }.getOrElse {
             onProblem("no Opus decoder: ${it.message}")
+            main.post { close() }
             return
         }
         accepting = true

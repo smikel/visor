@@ -61,6 +61,7 @@ android {
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.16.1") // exercise local gallery decoding, colour rendering, persistence and reset
     // Local JVM tests need a real JSON implementation rather than Android's stub.
     testImplementation("org.json:json:20250517")
     implementation(project(":core:design"))
@@ -77,6 +78,7 @@ dependencies {
     implementation(project(":shared"))
 
     implementation(libs.androidx.core.ktx)
+    implementation(libs.okhttp)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)

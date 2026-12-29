@@ -25,6 +25,10 @@ class GalleryIndex(context: Context) {
 
     @Synchronized
     fun dismiss(handle: String) {
+        // Only after the gallery deletion is committed (past the undo window).
+        originalMedia(handle).delete()
+        File(originals(handle), "legacy-motion.jpg").delete()
+        File(originals(handle), "pending-photo-rollback.jpg").delete()
         _dismissed.update { it + handle }
         dismissedFile.replaceWith(JSONArray(_dismissed.value.toList()).toString())
     }
@@ -37,14 +41,17 @@ class GalleryIndex(context: Context) {
 
     fun originals(handle: String): File = File(root, handle)
 
+    internal fun originalMedia(handle: String) = File(originals(handle), "original-media.jpg")
+
     fun put(kept: Kept) = write { it + (kept.handle to kept) }
 
     @Synchronized
     private fun write(change: (Map<String, Kept>) -> Map<String, Kept>) {
-        _entries.update(change)
+        val next = change(_entries.value)
         val array = JSONArray()
-        for (k in _entries.value.values) array.put(k.toJson())
+        for (k in next.values) array.put(k.toJson())
         file.replaceWith(array.toString())
+        _entries.value = next
     }
 
     private fun read(): Map<String, Kept> = runCatching {
@@ -57,7 +64,7 @@ class GalleryIndex(context: Context) {
 private fun File.replaceWith(text: String) {
     val tmp = File("$path.tmp")
     tmp.writeText(text)
-    tmp.renameTo(this)
+    check(tmp.renameTo(this)) { "Cannot replace gallery index" }
 }
 
 private fun Kept.toJson() = JSONObject().apply {
@@ -74,6 +81,12 @@ private fun Kept.toJson() = JSONObject().apply {
         put("edit", JSONObject().apply {
             edit.frameUs?.let { put("frameUs", it) }
             put("angle", edit.angle.toDouble())
+            if (edit.tone != PhotoTone.NONE) put("tone", JSONObject().apply {
+                put("look", edit.tone.look.name)
+                put("brightness", edit.tone.brightness)
+                put("contrast", edit.tone.contrast)
+                put("warmth", edit.tone.warmth)
+            })
             put("crop", JSONArray(edit.crop.map { it.toDouble() }))
         })
     }
@@ -91,6 +104,10 @@ private fun JSONObject.toKept() = Kept(
     lon = if (has("lon")) getDouble("lon") else null,
     edit = optJSONObject("edit")?.let { e ->
         Edit(
+            tone = e.optJSONObject("tone")?.let { t -> PhotoTone(
+                FilmLook.entries.firstOrNull { it.name == t.optString("look") } ?: FilmLook.NATURAL,
+                t.optInt("brightness").coerceIn(-4, 4), t.optInt("contrast").coerceIn(-50, 50), t.optInt("warmth").coerceIn(-50, 50),
+            ) } ?: PhotoTone.NONE,
             frameUs = if (e.has("frameUs")) e.getLong("frameUs") else null,
             angle = e.optDouble("angle").toFloat(),
             crop = e.getJSONArray("crop").let { a -> List(4) { a.getDouble(it).toFloat() } },

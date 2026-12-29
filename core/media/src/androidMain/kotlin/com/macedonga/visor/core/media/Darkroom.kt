@@ -26,6 +26,57 @@ class Darkroom(private val context: Context, private val index: GalleryIndex) {
 
     private val scratch = File(context.cacheDir, "darkroom")
     private val stripLock = Mutex()
+    private val writeLock = Mutex()
+    private fun fallback(kept: Kept) = index.originalMedia(kept.handle)
+
+    private fun legacyMedia(kept: Kept) = File(index.originals(kept.handle), "legacy-motion.jpg")
+    private fun rollback(kept: Kept) = File(index.originals(kept.handle), "pending-photo-rollback.jpg")
+
+    private fun snapshot(kept: Kept, destination: File) {
+        if (destination.isFile) return
+        val dir = destination.parentFile!!
+        check(dir.isDirectory || dir.mkdirs()) { "Cannot preserve the original photo" }
+        val part = File.createTempFile("photo-original-", ".tmp", dir)
+        try {
+            checkNotNull(context.contentResolver.openInputStream(Uri.parse(kept.uri))).use { input ->
+                part.outputStream().use { out ->
+                    check(input.copyTo(out) > kept.clipBytes)
+                    out.fd.sync()
+                }
+            }
+            check(part.renameTo(destination)) { "Cannot preserve the original photo" }
+        } finally { part.delete() }
+    }
+
+    // Always retain complete unedited media (including the MP4 trailer), even when
+    // a separate HEIC exists. For old edited HEIC imports, retain their clip source
+    // separately rather than pretending the previous edited JPEG was pristine.
+    private fun preserveStill(kept: Kept) {
+        if (fallback(kept).isFile) return
+        if (kept.edit.isOriginal) snapshot(kept, fallback(kept))
+        else {
+            check(File(index.originals(kept.handle), Assembly.STILL).isFile) {
+                "Original is unavailable; refusing to overwrite the edited photo"
+            }
+            if (kept.clipBytes > 0) snapshot(kept, legacyMedia(kept))
+        }
+    }
+
+    private fun replacePublic(kept: Kept, write: (java.io.OutputStream) -> Unit, commit: () -> Unit) {
+        val restore = rollback(kept)
+        // Keep the last complete pre-write copy even if rollback itself failed.
+        snapshot(kept, restore)
+        recoverablePhotoWrite(
+            write = { checkNotNull(context.contentResolver.openOutputStream(Uri.parse(kept.uri), "wt")).use(write) },
+            commit = commit,
+            restore = {
+                restore.inputStream().use { input ->
+                    checkNotNull(context.contentResolver.openOutputStream(Uri.parse(kept.uri), "wt")).use { out -> input.copyTo(out) }
+                }
+            },
+            complete = { restore.delete() },
+        )
+    }
 
     /**
      * Runs [read] on the live photo's clip where it sits, the last [Kept.clipBytes] of its Motion Photo, as a file
@@ -34,7 +85,12 @@ class Darkroom(private val context: Context, private val index: GalleryIndex) {
     private fun <T> readClip(kept: Kept, read: (FileDescriptor, Long, Long) -> T): T? {
         if (kept.clipBytes <= 0) return null
         return runCatching {
-            checkNotNull(context.contentResolver.openFileDescriptor(Uri.parse(kept.uri), "r")).use { pfd ->
+            val retained = listOf(fallback(kept), legacyMedia(kept)).firstOrNull { it.isFile }
+            if (retained != null) retained.inputStream().use { input ->
+                check(retained.length() > kept.clipBytes)
+                read(input.fd, retained.length() - kept.clipBytes, kept.clipBytes)
+            } else checkNotNull(context.contentResolver.openFileDescriptor(Uri.parse(kept.uri), "r")).use { pfd ->
+                check(pfd.statSize > kept.clipBytes)
                 read(pfd.fileDescriptor, pfd.statSize - kept.clipBytes, kept.clipBytes)
             }
         }.getOrNull()
@@ -59,6 +115,7 @@ class Darkroom(private val context: Context, private val index: GalleryIndex) {
             else {
                 val heic = File(index.originals(kept.handle), Assembly.STILL)
                 if (heic.isFile) decodeStill(heic)
+                else if (fallback(kept).isFile) ImageDecoder.decodeBitmap(ImageDecoder.createSource(fallback(kept))) { d, _, _ -> d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE }
                 else ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, Uri.parse(kept.uri))) { d, _, _ -> d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE }
             }
         }.getOrNull()
@@ -99,22 +156,32 @@ class Darkroom(private val context: Context, private val index: GalleryIndex) {
     }
 
     /** Writes [kept] again with [edit], in place. The photo keeps its name, its time and its clip. */
-    suspend fun apply(kept: Kept, edit: Edit): Kept = withContext(Dispatchers.IO) {
-        val clip = if (kept.clipBytes > 0) checkNotNull(clipBytes(kept)) { "the live photo's clip could not be read" } else null
-        val source = checkNotNull(source(kept, edit.frameUs)) { "the photo's source could not be read" }
-        val developed = develop(source, edit)
-        val heic = File(index.originals(kept.handle), Assembly.STILL).takeIf { it.isFile }
-        val place = if (kept.lat != null && kept.lon != null) Place(kept.takenAt, kept.lat, kept.lon, 0f) else null
-        val jpeg = try {
-            jpegWithExif(developed, heic, kept.takenAt, place, File(scratch, kept.handle + ".jpg"))
-        } finally {
-            if (developed !== source) developed.recycle()
-            source.recycle()
+    suspend fun apply(kept: Kept, edit: Edit): Kept = writeLock.withLock {
+        withContext(Dispatchers.IO) {
+            preserveStill(kept)
+            if (edit.isOriginal && fallback(kept).isFile) {
+                val next = kept.copy(edit = edit)
+                replacePublic(kept, { out -> fallback(kept).inputStream().use { it.copyTo(out) } }, { index.put(next) })
+                fallback(kept).delete()
+                legacyMedia(kept).delete()
+                return@withContext next
+            }
+            val clip = if (kept.clipBytes > 0) checkNotNull(clipBytes(kept)) { "the live photo's clip could not be read" } else null
+            val source = checkNotNull(source(kept, edit.frameUs)) { "the photo's source could not be read" }
+            val developed = develop(source, edit)
+            val heic = File(index.originals(kept.handle), Assembly.STILL).takeIf { it.isFile }
+            val place = if (kept.lat != null && kept.lon != null) Place(kept.takenAt, kept.lat, kept.lon, 0f) else null
+            val jpeg = try {
+                jpegWithExif(developed, heic, kept.takenAt, place, File(scratch, kept.handle + ".jpg"))
+            } finally {
+                if (developed !== source) developed.recycle()
+                source.recycle()
+            }
+            val bytes = if (clip != null) motionPhoto(jpeg, clip, edit.frameUs ?: kept.keyFrameUs) else jpeg
+            val next = kept.copy(edit = edit)
+            replacePublic(kept, { it.write(bytes) }, { index.put(next) })
+            if (edit.isOriginal) legacyMedia(kept).delete()
+            next
         }
-        val bytes = if (clip != null) motionPhoto(jpeg, clip, edit.frameUs ?: kept.keyFrameUs) else jpeg
-        checkNotNull(context.contentResolver.openOutputStream(Uri.parse(kept.uri), "wt")).use { it.write(bytes) }
-        val next = kept.copy(edit = edit)
-        index.put(next)
-        next
     }
 }

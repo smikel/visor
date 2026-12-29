@@ -501,6 +501,15 @@ class Brain(
         return Reply(text.ifEmpty { draft?.said.orEmpty() }, did.remembered, did.actions, turn.ends, heardAudio = usedAudio, conversation = did.movedTo, closes = did.closes)
     }
 
+    /** An explicitly approved fresh text-only request to a configured online provider. No tools, history or fallback. */
+    internal suspend fun askOnlineOnce(expected: AssistantConfig, question: String): String = withContext(Dispatchers.IO) {
+        val c = config()
+        sendOneShotOnline(c, expected, store.allows(c.service), question) { destination, text ->
+            ready(destination)
+            write(destination, destination.answerModel, "Answer this question. You have no tools or access to the wearer's data.", text, 1200)
+        }
+    }
+
     /** One sentence for the wearer, in [locale]'s language, written from [what]; outside the conversation. */
     suspend fun phrase(what: String, locale: Locale): String = withContext(Dispatchers.IO) {
         val c = ready()

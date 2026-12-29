@@ -1,12 +1,16 @@
 # Android on-phone AI review
 
-Target: `smikel/visor`, branch `review/visor-local-ai`. The fork's `main` has not been changed. This is Android-native work, not a port of OpenVision’s iOS MLX binary. The original [Visor baseline](https://github.com/macedonga/visor/commit/8153f757d82b3ccc116d7f56eef4a3692006bf1b) is 47 commits beyond the previous fork main and already provides local LiteRT-LM image/text inference. We use its pinned Gemma 4 E2B model; no OpenAI subscription or API key is needed for local inference.
+Target: `smikel/visor`. New code is integrated on `review/visor-local-ai`, built and reviewed there, then advanced to `main` when verified. The fork's main already includes the checked v4.3.0 local-AI baseline. Use the reviewed commit listed with each test APK; the review branch can be ahead of main. This is Android-native work, not a port of OpenVision’s iOS MLX binary. The original [Visor baseline](https://github.com/macedonga/visor/commit/8153f757d82b3ccc116d7f56eef4a3692006bf1b) is 47 commits beyond the previous fork main and already provides local LiteRT-LM image/text inference. We use its pinned Gemma 4 E2B model; no OpenAI subscription or API key is needed for local inference.
 
 ## What to try
 
 - **Private typed question:** Settings → Meta AI → On this phone (the **Model** row with that provider, or **Without internet** with another provider) → download Gemma → **Ask privately on this phone**. Optionally select an already-imported still from the local Visor album. The photo is used only for that question. The question and answer are not written to the diary. See [the private entry and tests](PRIVATE-PHONE-QUESTION.md).
 - **Glasses:** See [the hands-free settings and offline capabilities](on-phone-glasses.md). Selecting **On this phone** is different from automatic fallback when the internet drops. The model download alone does not install offline Android speech recognition or voices. This is still-photo Q&A, not continuous video analysis.
 - **Diary:** Use search in the assistant history to filter voice notes, entries with photos, or explicitly marked offline fallback answers. Matches deep inside note transcripts show surrounding text. These are filters of existing records; they do not index the private question dialog.
+
+## Desktop Windows test installer
+
+The fork's standalone Windows build publishes an explicitly unsigned MSI plus its SHA-256; it never uses the upstream signing certificate. [Passing Windows test build](https://github.com/smikel/visor/actions/runs/52613523701), [MSI artifact (expires 5 January 2027)](https://github.com/smikel/visor/actions/runs/52613523701/artifacts/18184612252). The Windows installer is distinct from the Android on-phone AI APK; unsigned means Windows will show that the publisher is not verified. Do not treat it as an official release or replace a trusted signed install merely to test it. Explicit requests for signed builds require a valid signing token; no release was published.
 
 ## Windows / Android Studio
 

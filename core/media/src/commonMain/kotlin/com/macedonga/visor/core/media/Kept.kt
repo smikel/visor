@@ -14,8 +14,9 @@ data class Edit(
     val angle: Float = 0f,
     /** Left, top, right, bottom as fractions of the straightened image. */
     val crop: List<Float> = FULL,
+    val tone: PhotoTone = PhotoTone.NONE,
 ) {
-    val isOriginal: Boolean get() = frameUs == null && angle == 0f && crop == FULL
+    val isOriginal: Boolean get() = frameUs == null && angle == 0f && crop == FULL && tone == PhotoTone.NONE
 
     companion object {
         val FULL = listOf(0f, 0f, 1f, 1f)

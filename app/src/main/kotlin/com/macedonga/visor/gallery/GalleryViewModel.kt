@@ -120,6 +120,7 @@ class GalleryViewModel @Inject constructor(
 
     /** The editor's pictures and writes: the darkroom, the clip where it sits in its Motion Photo, the sensor logs by the originals. */
     val darkroom = object : PhotoDarkroom {
+        override val supportsTone = true
         override suspend fun frameTimes(kept: Kept) = media.darkroom.frameTimes(kept)
         override suspend fun strip(kept: Kept) = media.darkroom.strip(kept).map { it.asImageBitmap() }
         override suspend fun source(kept: Kept, frameUs: Long?) =

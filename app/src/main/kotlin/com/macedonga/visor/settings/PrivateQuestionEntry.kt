@@ -1,6 +1,7 @@
 package com.macedonga.visor.settings
 
 import android.content.Context
+import android.os.SystemClock
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
@@ -54,20 +55,21 @@ internal fun PrivateQuestionEntry(phone: OnPhone, model: PhoneModel?, library: (
 }
 
 @Composable
-private fun PrivateQuestionDialog(phone: OnPhone, model: PhoneModel, library: () -> PhoneLibrary, close: () -> Unit) {
+internal fun PrivateQuestionDialog(phone: OnPhone, model: PhoneModel, library: () -> PhoneLibrary, close: () -> Unit) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var prompt by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<PhoneItem?>(null) }
     var choosing by remember { mutableStateOf(false) }
     var answer by remember { mutableStateOf("") }
+    var latency by remember { mutableStateOf<Long?>(null) }
     var problem by remember { mutableStateOf<PrivateQuestion.Problem?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
     // Never place questions, answers or selected image references into the saved-state bundle, diary or logs.
     // Leaving the dialog cancels its composition-scoped coroutine; locking the phone also closes it.
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { job?.cancel(); close() }
     val runner = remember(phone) { PrivateQuestion(phone) }
-    val unchanged = { answer = ""; problem = null }
+    val unchanged = { answer = ""; problem = null; latency = null }
     AlertDialog(
         onDismissRequest = close,
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
@@ -116,6 +118,7 @@ private fun PrivateQuestionDialog(phone: OnPhone, model: PhoneModel, library: ()
                     PrivateQuestion.Problem.ENGINE -> R.string.local_failed
                 })) }
                 if (answer.isNotBlank()) Text(answer)
+                latency?.let { Text(stringResource(R.string.local_measured_time, "%.2f".format(it / 1000.0), answer.length)) }
             }
         },
         confirmButton = {
@@ -129,9 +132,11 @@ private fun PrivateQuestionDialog(phone: OnPhone, model: PhoneModel, library: ()
                 unchanged()
                 job = scope.launch {
                     try {
+                        val started = SystemClock.elapsedRealtime()
                         answer = withContext(Dispatchers.IO) {
                             runner.ask(model.id, question, photo?.let { pick -> suspend { selectedJpeg(context, library(), pick) } })
                         }
+                        latency = SystemClock.elapsedRealtime() - started
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: PrivateQuestion.Unavailable) {
