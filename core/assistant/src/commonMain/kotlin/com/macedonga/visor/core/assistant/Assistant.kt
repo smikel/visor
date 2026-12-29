@@ -3011,6 +3011,10 @@ class Assistant(
     /** Ask the model from the phone, without the glasses or the diary. */
     suspend fun ask(question: String): String = brain.answer(question, locale).text
 
+    /** A separate, explicitly sent online question. Only this new text is provided to the model. */
+    suspend fun askOnlineOnce(expected: AssistantConfig, question: String): String = brain.askOnlineOnce(expected, question)
+
+
     /**
      * A question typed or dictated in the app, answered there as text. It continues [conversation] if given, else
      * the open one. The id of its turn.

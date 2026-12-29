@@ -94,6 +94,9 @@ data class AssistantConfig(
     /** The model asked: the one chosen, or the provider's own default. */
     val answerModel: String get() = model.ifBlank { provider.defaultModel }
 
+    /** Only stateless text-answer providers. Agents and paired assistants may have their own memory/tools. */
+    val supportsOneShotOnline: Boolean get() = hasModel && provider !in setOf(Provider.PHONE, Provider.MUSE, Provider.AGENT)
+
     /** Live AI uses the same provider as the main model, so its key and server address are shared. */
     val liveSameProvider: Boolean get() = liveProvider != null && liveProvider == provider
 
