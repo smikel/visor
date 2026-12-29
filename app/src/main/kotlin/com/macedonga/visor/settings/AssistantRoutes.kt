@@ -106,7 +106,7 @@ class IntegrationsViewModel @Inject constructor(val hub: McpHub) : ViewModel()
 
 /** The servers whose tools the assistant uses. */
 @Composable
-fun IntegrationsScreen(open: (NavKey) -> Unit, model: IntegrationsViewModel = hiltViewModel()) = WithAssistantPhone { IntegrationsPage(model.hub, open) }
+fun IntegrationsScreen(open: (NavKey) -> Unit, model: IntegrationsViewModel = hiltViewModel()) = WithAssistantPhone { IntegrationsPage(model.hub, open) { com.macedonga.visor.home.HomePanelEntry() } }
 
 /** One server and what it needs. */
 @Composable

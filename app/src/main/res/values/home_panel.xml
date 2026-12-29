@@ -1,0 +1,17 @@
+<resources>
+    <string name="ha_title">Home Assistant · local panel</string>
+    <string name="ha_intro">Use a trusted HTTPS address on your home Wi-Fi and a token from your Home Assistant profile. Nothing is saved or sent to an AI. Read one sensor, binary sensor, switch or light. Only lights can be changed, after confirmation.</string>
+    <string name="ha_origin">Server address</string>
+    <string name="ha_token">Long-lived access token</string>
+    <string name="ha_entity">Entity ID</string>
+    <string name="ha_read">Read current state</string>
+    <string name="ha_failed">Could not read the entity. Check Wi-Fi, local network permission, HTTPS certificate, token and entity ID.</string>
+    <string name="ha_bad_input">Enter a local HTTPS origin without a path, a valid token and a supported entity ID.</string>
+    <string name="ha_uncertain">Could not verify the light’s state. The command may have reached it. Read the current state before trying again.</string>
+    <string name="ha_wait">Contacting your home server…</string>
+    <string name="ha_preview_on">Preview turning on</string>
+    <string name="ha_preview_off">Preview turning off</string>
+    <string name="ha_confirm_on">Turn on %1$s at %2$s?</string>
+    <string name="ha_confirm_off">Turn off %1$s at %2$s?</string>
+    <string name="ha_send">Confirm change</string>
+</resources>
