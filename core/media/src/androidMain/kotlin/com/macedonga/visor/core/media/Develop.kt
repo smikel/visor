@@ -40,6 +40,33 @@ fun decodeStill(file: File): Bitmap {
     return turned
 }
 
+/**
+ * A retained public JPEG has ordinary JPEG Exif orientation, unlike the
+ * glasses' special HEIC rotation. BitmapFactory decodes pixels unrotated.
+ * Keep all eight Exif transforms, including mirrored portrait captures.
+ */
+internal fun decodeRetainedPhoto(file: File): Bitmap {
+    val bitmap = checkNotNull(android.graphics.BitmapFactory.decodeFile(file.path)) { "Retained photo is not decodable" }
+    val orientation = runCatching {
+        ExifInterface(file.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+    }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+    val matrix = Matrix().apply {
+        when (orientation) {
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> setScale(-1f, 1f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> setRotate(180f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> setScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> { setRotate(90f); postScale(-1f, 1f) }
+            ExifInterface.ORIENTATION_ROTATE_90 -> setRotate(90f)
+            ExifInterface.ORIENTATION_TRANSVERSE -> { setRotate(-90f); postScale(-1f, 1f) }
+            ExifInterface.ORIENTATION_ROTATE_270 -> setRotate(-90f)
+        }
+    }
+    if (matrix.isIdentity) return bitmap
+    return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true).also {
+        if (it !== bitmap) bitmap.recycle()
+    }
+}
+
 /** A landscape capture's picture: the middle 4:3 band of the portrait frame, the whole width across. */
 internal fun landscapeCrop(bitmap: Bitmap): Bitmap {
     if (bitmap.width >= bitmap.height) return bitmap

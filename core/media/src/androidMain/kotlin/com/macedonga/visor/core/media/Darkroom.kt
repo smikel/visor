@@ -115,7 +115,7 @@ class Darkroom(private val context: Context, private val index: GalleryIndex) {
             else {
                 val heic = File(index.originals(kept.handle), Assembly.STILL)
                 if (heic.isFile) decodeStill(heic)
-                else if (fallback(kept).isFile) ImageDecoder.decodeBitmap(ImageDecoder.createSource(fallback(kept))) { d, _, _ -> d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE }
+                else if (fallback(kept).isFile) decodeRetainedPhoto(fallback(kept))
                 else ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, Uri.parse(kept.uri))) { d, _, _ -> d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE }
             }
         }.getOrNull()
@@ -169,7 +169,7 @@ class Darkroom(private val context: Context, private val index: GalleryIndex) {
             val clip = if (kept.clipBytes > 0) checkNotNull(clipBytes(kept)) { "the live photo's clip could not be read" } else null
             val source = checkNotNull(source(kept, edit.frameUs)) { "the photo's source could not be read" }
             val developed = develop(source, edit)
-            val heic = File(index.originals(kept.handle), Assembly.STILL).takeIf { it.isFile }
+            val heic = File(index.originals(kept.handle), Assembly.STILL).takeIf { it.isFile } ?: fallback(kept).takeIf { it.isFile }
             val place = if (kept.lat != null && kept.lon != null) Place(kept.takenAt, kept.lat, kept.lon, 0f) else null
             val jpeg = try {
                 jpegWithExif(developed, heic, kept.takenAt, place, File(scratch, kept.handle + ".jpg"))
