@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="diary_kind_all">All</string>
+    <string name="diary_kind_notes">Voice notes</string>
+    <string name="diary_kind_photos">With photos</string>
+    <string name="diary_kind_offline">Answered on phone</string>
+</resources>
