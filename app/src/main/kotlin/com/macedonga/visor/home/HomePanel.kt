@@ -21,7 +21,7 @@ internal class HomePanel(base: String, private val token: String, private val cl
     private val origin: HttpUrl = parseOrigin(base)
     private var last: State? = null
     private var pending: Change? = null
-    val host: String get() = origin.host
+    val host: String get() = origin.toString().removeSuffix("/")
 
     data class State(val entity: String, val state: String, val unit: String)
     class Change internal constructor(val entity: String, val on: Boolean)

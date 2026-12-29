@@ -8,6 +8,11 @@ import com.macedonga.visor.core.assistant.LiveAiPhase
 import com.macedonga.visor.core.assistant.LocalDate
 import com.macedonga.visor.core.assistant.Memory
 import com.macedonga.visor.core.assistant.Reminder
+import com.macedonga.visor.core.assistant.NoteState
+import com.macedonga.visor.ui.nowMillis
+import com.macedonga.visor.res.*
+import com.macedonga.visor.res.Res
+import org.jetbrains.compose.resources.getString
 import com.macedonga.visor.core.assistant.Reminders
 import com.macedonga.visor.core.assistant.TurnRecord
 import com.macedonga.visor.core.assistant.TurnSource
@@ -155,6 +160,15 @@ class MetaAiDiary(
         forgetting?.cancel()
         _forgotten.value?.let(diary::restoreMemory)
         _forgotten.value = null
+    }
+
+    override suspend fun remindAboutNote(id: String, minutes: Int): Boolean {
+        return scheduleNoteReminder(minutes, ::nowMillis,
+            completedNoteAt = { diary.turns.value.firstOrNull { it.interactionId == id && it.note?.state == NoteState.DONE }?.at },
+            canNotify = { kept.trouble() == null }) { recorded, due ->
+            val label = getString(Res.string.note_tools_notification, com.macedonga.visor.core.assistant.dayOf(recorded).toString(), clockTime(recorded))
+            kept.keep(Reminder(Reminders.newId(), label, at = due)) != null
+        }
     }
 
     override fun dropReminder(reminder: Reminder) {

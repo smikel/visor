@@ -44,6 +44,8 @@ interface MetaAi {
     fun remember(text: String)
     fun forget(memory: Memory)
     fun unforget()
+    /** User-confirmed reminder for a completed note; no note text is passed to the reminders store. */
+    suspend fun remindAboutNote(id: String, minutes: Int): Boolean = false
     fun dropReminder(reminder: Reminder)
     fun restoreReminder()
 }

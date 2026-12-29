@@ -141,6 +141,7 @@ fun MetaAiPage(model: MetaAi, onSettings: () -> Unit, onMemories: () -> Unit, on
     var calendar by rememberSaveable { mutableStateOf(false) }
     var searching by rememberSaveable { mutableStateOf(false) }
     var pressed by remember { mutableStateOf<Pressed?>(null) }
+    var noteTools by remember { mutableStateOf<String?>(null) }
     var viewing by rememberSaveable { mutableStateOf<String?>(null) }
     // The voice note being played: one at a time.
     var playing by remember { mutableStateOf<String?>(null) }
@@ -245,6 +246,7 @@ fun MetaAiPage(model: MetaAi, onSettings: () -> Unit, onMemories: () -> Unit, on
                             if (note != null) {
                                 NoteBlock(
                                     note, playing == note.interactionId,
+                                    onTools = { noteTools = note.interactionId },
                                     onPlay = { playing = note.interactionId },
                                     onStopped = { if (playing == note.interactionId) playing = null },
                                     onAgain = { model.askAgain(note.interactionId) },
@@ -335,6 +337,11 @@ fun MetaAiPage(model: MetaAi, onSettings: () -> Unit, onMemories: () -> Unit, on
             },
             onDismiss = { calendar = false },
         )
+    }
+    noteTools?.let { id ->
+        turns.firstOrNull { it.interactionId == id && it.note?.state == NoteState.DONE }?.let { note ->
+            NoteToolsSheet(note, schedule = { minutes -> model.remindAboutNote(id, minutes) }, close = { noteTools = null })
+        }
     }
     val voiceQuestion = stringResource(Res.string.meta_ai_voice_question)
     pressed?.let { what ->

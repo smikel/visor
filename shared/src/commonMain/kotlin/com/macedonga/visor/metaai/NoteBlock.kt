@@ -41,7 +41,7 @@ import com.macedonga.visor.ui.stringResource
 
 /** A voice note on one card: its title and summary, its words, all of them after a tap, and its recording. */
 @Composable
-internal fun NoteBlock(turn: TurnRecord, playing: Boolean, onPlay: () -> Unit, onStopped: () -> Unit, onAgain: () -> Unit, onActions: () -> Unit) {
+internal fun NoteBlock(turn: TurnRecord, playing: Boolean, onTools: () -> Unit, onPlay: () -> Unit, onStopped: () -> Unit, onAgain: () -> Unit, onActions: () -> Unit) {
     val colors = Visor.colors
     val note = turn.note ?: return
     var whole by rememberSaveable(turn.interactionId) { mutableStateOf(false) }
@@ -81,6 +81,7 @@ internal fun NoteBlock(turn: TurnRecord, playing: Boolean, onPlay: () -> Unit, o
                 modifier = Modifier.padding(top = 12.dp),
             )
         }
+        if (note.state == NoteState.DONE) ActionPill(stringResource(Res.string.note_tools_title), onTools, quiet = true)
         if (note.state == NoteState.WRITING) Thinking()
         val failed = when {
             note.state != NoteState.DONE -> null
