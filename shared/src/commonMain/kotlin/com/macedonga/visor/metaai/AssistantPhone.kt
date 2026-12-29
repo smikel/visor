@@ -32,6 +32,13 @@ interface AssistantPhone {
     fun copy(text: String, label: String = "")
     fun paste(): String?
 
+    /** Local app storage only, separate from the model's diary and lasting memories. */
+    val travelAvailable: Boolean get() = false
+    fun travelText(): String = ""
+    fun saveTravelText(text: String): Boolean = false
+    fun travelRate(key: String): String = ""
+    fun saveTravelRate(from: String, to: String, rate: String, date: String): Boolean = false
+
     /** [text] to another app, with the photo at [photo] when there is one. */
     fun share(text: String, photo: String?)
 

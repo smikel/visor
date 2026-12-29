@@ -101,6 +101,8 @@ class MetaAiDiary(
         assistant.askOnDisplay(question, conversation) ?: assistant.askFromPhone(question, conversation)
     }
 
+    override suspend fun askTravel(question: String, photoId: String?): String = assistant.askTravel(question, photoId)
+
     override fun askAgain(id: String) {
         _asking.value += id
         assistant.askAgain(id)

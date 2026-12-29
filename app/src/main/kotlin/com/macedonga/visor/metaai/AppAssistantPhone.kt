@@ -38,6 +38,14 @@ import java.io.File
 /** The assistant's pages on Android: Custom Tabs, the clipboard, the share sheet, the permissions and the speech recogniser. */
 class AppAssistantPhone(private val context: Context, private val localOnly: () -> Boolean) : AssistantPhone {
 
+    private val travelPrefs get() = context.getSharedPreferences("local_travel", Context.MODE_PRIVATE)
+    override val travelAvailable: Boolean get() = true
+    override fun travelText() = travelPrefs.getString("itinerary", "").orEmpty()
+    override fun saveTravelText(text: String) = travelPrefs.edit().putString("itinerary", text).commit()
+    override fun travelRate(key: String) = travelPrefs.getString(key, "").orEmpty()
+    override fun saveTravelRate(from: String, to: String, rate: String, date: String) = travelPrefs.edit()
+        .putString("from", from).putString("to", to).putString("rate", rate).putString("date", date).commit()
+
     override fun browse(url: String) {
         val uri = Uri.parse(url)
         runCatching {

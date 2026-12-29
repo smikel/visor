@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="travel_title">Offline travel</string>
+    <string name="travel_privacy">Notes stay in this app. Travel answers use only the selected phone model; no cloud fallback, diary recording or tools.</string>
+    <string name="travel_itinerary">Saved itinerary</string>
+    <string name="travel_itinerary_hint">Paste bookings or your plans (up to 6,000 characters), then save. Include them only when you choose.</string>
+    <string name="travel_paste">Paste</string>
+    <string name="travel_clear">Clear saved</string>
+    <string name="travel_saved">Saved on this phone</string>
+    <string name="travel_failed">Could not save</string>
+    <string name="travel_ask">Travel question</string>
+    <string name="travel_select_model">Select a downloaded model under On this phone in assistant settings first.</string>
+    <string name="travel_ai_caveat">No live schedules, opening hours or location. Verify uncertain translations and directions.</string>
+    <string name="travel_photo">Selected diary photo</string>
+    <string name="travel_use_photo">Ask offline about photo</string>
+    <string name="travel_remove_photo">Remove photo</string>
+    <string name="travel_missing_photo">Photo no longer available.</string>
+    <string name="travel_translate">Translate sign or menu</string>
+    <string name="travel_landmark">Explain landmark</string>
+    <string name="travel_translate_prompt">Translate the text into English. If no photo is attached, I will paste the text after this prompt: </string>
+    <string name="travel_landmark_prompt">Explain this landmark in plain English, with an interesting fact for a child. If no photo is attached, I will type its name here: </string>
+    <string name="travel_plan_included">Include saved itinerary: on</string>
+    <string name="travel_plan_excluded">Include saved itinerary: off</string>
+    <string name="travel_local_answer">Ask on this phone</string>
+    <string name="travel_model_failed">No local answer. Check the downloaded model, vision support, available memory and selected photo; nothing was sent to a cloud model.</string>
+    <string name="travel_currency">Currency calculator</string>
+    <string name="travel_currency_hint">Enter your own dated rate: 1 unit of source currency equals this many destination units. No live rates.</string>
+    <string name="travel_from">Source code (e.g. EUR)</string>
+    <string name="travel_to">Destination code (e.g. AUD)</string>
+    <string name="travel_rate">Units per source unit (e.g. 1.65)</string>
+    <string name="travel_date">Rate date (YYYY-MM-DD)</string>
+    <string name="travel_save_rate">Save dated rate</string>
+    <string name="travel_amount">Source amount</string>
+    <string name="travel_rate_not_saved">Save a valid dated rate to calculate.</string>
+</resources>
