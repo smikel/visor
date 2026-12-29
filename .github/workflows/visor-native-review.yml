@@ -1,0 +1,24 @@
+name: Real on-phone model (Linux CPU review)
+on:
+  workflow_dispatch:
+  push:
+    branches: [review/visor-local-ai]
+    paths:
+      - 'tests/native/**'
+      - '.github/workflows/visor-native-review.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: 25
+      - name: Run pinned model on synthetic text and two contrasting stills
+        run: tests/native/verify.sh
