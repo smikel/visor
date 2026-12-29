@@ -168,7 +168,7 @@ class MetaAiDiary(
         return scheduleNoteReminder(minutes, ::nowMillis,
             completedNoteAt = { diary.turns.value.firstOrNull { it.interactionId == id && it.note?.state == NoteState.DONE }?.at },
             canNotify = { kept.trouble() == null }) { recorded, due ->
-            val label = getString(Res.string.note_tools_notification, com.macedonga.visor.core.assistant.dayOf(recorded).toString(), clockTime(recorded))
+            val label = getString(Res.string.note_tools_notification, com.macedonga.visor.core.assistant.dayOf(recorded).toString(), com.macedonga.visor.core.assistant.timeWords(recorded))
             kept.keep(Reminder(Reminders.newId(), label, at = due)) != null
         }
     }

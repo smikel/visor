@@ -64,7 +64,8 @@ internal fun dayWords(day: LocalDate): String {
     }
 }
 
-internal fun timeWords(at: Long): String = formatTime(at, "HH:mm")
+/** The timestamp of a recorded event, in the phone's local time. No Compose context required. */
+fun timeWords(at: Long): String = formatTime(at, "HH:mm")
 
 /** [text] without its accents, capitals, marks and spaces, to tell whether two say the same. */
 internal fun plainWords(text: String): String = text.nfd().filter { it.isLetterOrDigit() }.lowercase()
