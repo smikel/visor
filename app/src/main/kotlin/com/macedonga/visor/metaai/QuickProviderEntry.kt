@@ -87,7 +87,16 @@ internal fun QuickProviderEntry(model: MetaAiModel, onSettings: () -> Unit) {
     }
     fun closePending() { pending = null; expected = null; expectedAgent = null }
 
-    val active = listOf(label(config), displayModel(config), if (config.localOnly) offline else online)
+    val activeChoice = choices.firstOrNull { it.picked }
+    val status = when {
+        !config.enabled -> stringResource(R.string.quick_disabled)
+        activeChoice?.ready != true -> unavailable
+        !activeChoice.allowed -> permissions
+        !config.localOnly && config.withoutInternet -> stringResource(R.string.quick_fallback_enabled)
+        config.fast -> priority
+        else -> ""
+    }
+    val active = listOf(label(config), displayModel(config), if (config.localOnly) offline else online, status)
         .filter { it.isNotBlank() }.joinToString(" · ")
     OutlinedButton(onClick = { opened = true; closePending(); failure = false; openingEpoch = config.routeEpoch }, modifier = Modifier.fillMaxWidth()
         .background(Visor.colors.canvas).padding(horizontal = 16.dp, vertical = 4.dp)) {

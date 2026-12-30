@@ -11,12 +11,12 @@ import com.macedonga.visor.core.media.head
 /** The photos the assistant asks for over airship, taken from [airship] as Android's assistant takes them. */
 fun Assistant.takeFilesFrom(airship: AirshipReceiver) {
     airship.extras += object : ExtraFiles {
-        override fun wants(offer: Offer): Boolean = wantsFile(offer.namespace, offer.size, offer.namespace == NAMESPACE_SHARING)
+        override fun wants(offer: Offer): Boolean = wantsFile(offer.uuid, offer.namespace, offer.size, offer.namespace == NAMESPACE_SHARING)
 
         // Read here, because the receiver deletes the file.
-        override fun take(received: Received) = takeFile(received.file.bytes(), received.offer.namespace)
+        override fun take(received: Received) = takeFile(received.file.bytes(), received.offer.namespace, received.offer.uuid)
 
-        override fun peek(received: Received) = peekFile(received.offer.size) { received.file.bytes() }
+        override fun peek(received: Received) = peekFile(received.offer.uuid, received.offer.size) { received.file.bytes() }
     }
 }
 

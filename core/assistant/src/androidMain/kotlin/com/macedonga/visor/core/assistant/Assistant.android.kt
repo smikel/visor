@@ -48,12 +48,12 @@ fun Assistant(
         os = PhoneOs.ANDROID,
     )
     airship.extras += object : ExtraFiles {
-        override fun wants(offer: Offer): Boolean = assistant.wantsFile(offer.namespace, offer.size, offer.namespace == NAMESPACE_SHARING)
+        override fun wants(offer: Offer): Boolean = assistant.wantsFile(offer.uuid, offer.namespace, offer.size, offer.namespace == NAMESPACE_SHARING)
 
         // Read here, because the receiver deletes the file.
-        override fun take(received: Received) = assistant.takeFile(received.file.readBytes(), received.offer.namespace)
+        override fun take(received: Received) = assistant.takeFile(received.file.readBytes(), received.offer.namespace, received.offer.uuid)
 
-        override fun peek(received: Received) = assistant.peekFile(received.offer.size) { received.file.readBytes() }
+        override fun peek(received: Received) = assistant.peekFile(received.offer.uuid, received.offer.size) { received.file.readBytes() }
     }
     return assistant
 }

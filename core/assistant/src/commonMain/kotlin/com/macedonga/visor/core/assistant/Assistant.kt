@@ -719,7 +719,8 @@ class Assistant(
     }
 
     /** A photo this side is waiting for, for one interaction. */
-    private class PendingImage(val interaction: String) {
+    private class PendingImage(val interaction: String, val epoch: String, val ids: Set<String>, val unbound: Boolean) {
+        fun accepts(id: String) = unbound || id.isNotBlank() && id in ids
         val image = CompletableDeferred<ByteArray>()
         // What came while the photo was awaited, by source, for the log when none did.
         private val seen = ConcurrentHashMap<String, Int>()
@@ -731,7 +732,9 @@ class Assistant(
     private var pending: PendingImage? = null
 
     /** A photo that came over airship with no question waiting: some pairs send it just before the question. */
-    private class EarlyImage(val bytes: ByteArray, val from: String)
+    private class EarlyImage(val bytes: ByteArray, val from: String, val id: String, val epoch: String)
+
+    private val offeredPhotos = ConcurrentHashMap<String, String>()
 
     @Volatile
     private var early: EarlyImage? = null
@@ -764,6 +767,14 @@ class Assistant(
 
     @Volatile
     private var typed: Typed? = null
+    private val appAnswers = ConcurrentHashMap<String, Job>()
+
+    private fun launchAppAnswer(id: String, run: suspend () -> Unit = { answerHere(id) }) {
+        val job = scope.launch(start = CoroutineStart.LAZY) { run() }
+        appAnswers[id] = job
+        job.invokeOnCompletion { if (appAnswers[id] === job) appAnswers.remove(id) }
+        job.start()
+    }
 
     init {
         brain.toModelPicture = modelJpeg
@@ -774,8 +785,13 @@ class Assistant(
         // Do not keep a remote Live microphone, recogniser or pending reply alive across the local-only boundary.
         // This leaves the glasses paired and their Bluetooth connection alone.
         scope.launch {
-            store.config.map { it.routeEpoch }.distinctUntilChanged().drop(1).collect {
+            store.config.map { it.routeEpoch }.distinctUntilChanged().drop(1).collect { epoch ->
+                for ((id, job) in appAnswers.entries) {
+                    if (diary.turn(id)?.routeEpoch != epoch) { job.cancel(); update(id) { it.copy(problem = "Assistant destination changed; ask again") } }
+                }
+                typed?.takeIf { diary.turn(it.id)?.routeEpoch != epoch }?.let { it.asked.complete(Unit); typed = null }
                 liveAi.end("assistant provider changed")
+                brain.errands.stopAll()
                 link?.let { l ->
                     l.asking?.stop()
                     if (l.voiced.isNotEmpty()) l.cut.add(l.voiced)
@@ -867,8 +883,9 @@ class Assistant(
         }
         scope.launch {
             glassesPhotos.arrived.collect { (id, bytes) ->
-                pending?.saw("svc53")
-                if (pending != null && offerImage(bytes, "svc53 photo $id")) glassesPhotos.take(id)
+                val waiting = pending ?: return@collect
+                waiting.saw("svc53")
+                if (offerImage(bytes, "svc53 photo $id", id, waiting.epoch, waiting)) glassesPhotos.take(id)
             }
         }
         // A day's lines are written again once its latest conversation has closed.
@@ -895,17 +912,24 @@ class Assistant(
     // media import refuses.
 
     /** Whether a file of [size] bytes offered in [namespace] is taken for the photo; [sharing] in the sharing namespace. */
-    internal fun wantsFile(namespace: String, size: Long, sharing: Boolean): Boolean {
-        pending?.saw("airship")
-        val waiting = (pending != null && size < PHOTO_MAX_BYTES) ||
-            (sharing && store.config.value.enabled && size < EARLY_MAX_BYTES)
-        if (waiting) say("Taking ${size / 1000} KB in namespace \"$namespace\" for the photo")
-        return waiting
+    internal fun wantsFile(id: String, namespace: String, size: Long, sharing: Boolean): Boolean {
+        val selected = store.config.value
+        val item = pending
+        item?.saw("airship")
+        val wanted = (item != null && routeMatches(item.epoch, selected.routeEpoch) && item.accepts(id) && size < PHOTO_MAX_BYTES) ||
+            (sharing && selected.enabled && id.isNotBlank() && size < EARLY_MAX_BYTES)
+        if (wanted) {
+            if (offeredPhotos.size >= 64) offeredPhotos.clear()
+            offeredPhotos[id] = selected.routeEpoch
+        }
+        return wanted
     }
 
-    /** A file taken for the photo, for the question waiting or the one about to come; decoded off the reader. */
-    internal fun takeFile(bytes: ByteArray, namespace: String) {
-        val got = EarlyImage(bytes, "airship \"$namespace\"")
+    /** Keep offer identity and epoch until reception; an old or unbound transfer cannot become a cloud attachment. */
+    internal fun takeFile(bytes: ByteArray, namespace: String, id: String) {
+        val epoch = offeredPhotos.remove(id) ?: return
+        if (!routeMatches(epoch, store.config.value.routeEpoch)) return
+        val got = EarlyImage(bytes, "airship", id, epoch)
         early = got
         scope.launch { offerEarly(got) }
         scope.launch {
@@ -914,11 +938,12 @@ class Assistant(
         }
     }
 
-    /** A media file of [size] bytes, before the import has it: [read] when a question waits for its photo. */
-    internal fun peekFile(size: Long, read: () -> ByteArray) {
-        if (pending == null || size >= PHOTO_MAX_BYTES) return
+    /** Media-import peeks did not have an assistant offer. Only an exact current image ID or local-only use is safe. */
+    internal fun peekFile(id: String, size: Long, read: () -> ByteArray) {
+        val item = pending ?: return
+        if (size >= PHOTO_MAX_BYTES || !item.accepts(id) || !routeMatches(item.epoch, store.config.value.routeEpoch)) return
         val bytes = read()
-        scope.launch { offerImage(bytes, "the media namespace") }
+        scope.launch { offerImage(bytes, "the media namespace", id, item.epoch, item) }
     }
 
     private fun say(text: String) {
@@ -2025,7 +2050,7 @@ class Assistant(
         setPhase(l, AssistantPhase.THINKING)
         var problem = ""
         // During the Live every question comes with the picture: the wearer is showing it.
-        val live = if (store.config.value.vision) runCatching { liveFrame() }.getOrNull()?.let { modelJpeg(it) } else null
+        val live = if (store.config.value.vision && liveAi.active && l.routeCurrent(liveAi.sessionId.ifEmpty { liveAi.interaction })) runCatching { liveFrame() }.getOrNull()?.let { modelJpeg(it) } else null
         if (live != null) say("Answering with the Live view's picture")
         val partner = interaction in l.partnerTurns
         val alwaysPhoto = store.config.value.alwaysPhoto
@@ -2220,7 +2245,7 @@ class Assistant(
         if (!routeMatches(epoch, store.config.value.routeEpoch)) return
         l.pinRoute(sub, epoch)
         val initialQuestion = if (audio != null) "" else question
-        record(TurnRecord(sub, started, initialQuestion, localOnly = l.localAtStart, source = TurnSource.LIVE_AI, session = session, conversation = "live-$session", routeEpoch = epoch, contextScope = "live"))
+        record(TurnRecord(sub, started, initialQuestion, localOnly = l.localAtStart, source = TurnSource.LIVE_AI, session = session, conversation = "live-$session", routeEpoch = epoch, contextScope = "live-text"))
         if (audio != null) keepAudio(sub, audio)
         val image = if (liveAi.voiceOnly) null else runCatching { liveFrame() }.getOrNull()?.let { modelJpeg(it) }
         if (image != null) keepPhoto(sub, image)
@@ -2228,7 +2253,7 @@ class Assistant(
         val did = Deeds()
         val aloud = aloud(l, sub, initialQuestion, question.takeIf { audio != null }.orEmpty(), started, live = true)
         val reply = try {
-            brain.answer(initialQuestion, spoken(l), pastOf(sub, image == null), image, liveAiNote(), glasses = liveToolbox(), audio = audio, fallbackQuestion = question, did = did, onlyOnPhone = l.localAtStart || diary.turn(sub)?.localOnly == true, expectedRouteEpoch = epoch, onLocalSelection = { update(sub) { it.copy(localOnly = true) } },
+            brain.answer(initialQuestion, spoken(l), pastOf(sub, image == null), image, liveAiNote(), glasses = liveToolbox(), audio = audio, fallbackQuestion = question, did = did, onlyOnPhone = l.localAtStart || diary.turn(sub)?.localOnly == true, expectedRouteEpoch = epoch, contextScope = "live-text", onLocalSelection = { update(sub) { it.copy(localOnly = true) } },
                 say = aloud?.let { it::say })
         } catch (error: Exception) {
             if (!currentCoroutineContext().isActive) {
@@ -2304,7 +2329,11 @@ class Assistant(
         val provider = c.liveProvider ?: return null
         if (store.config.value.localOnly || !routeMatches(c.routeEpoch, store.config.value.routeEpoch) || !c.hasLiveModel || c.liveService?.let(store::allows) != true) return null
         val protocol = liveProtocolFor(provider, c.effectiveLiveModel)
-        val frameGrabber: suspend () -> ByteArray? = { runCatching { liveFrame() }.getOrNull()?.let(modelJpeg) }
+        val previous = runCatching { liveFrame() }.getOrNull()
+        val frameGrabber: suspend () -> ByteArray? = {
+            if (!routeMatches(c.routeEpoch, store.config.value.routeEpoch) || store.config.value.localOnly) null
+            else runCatching { liveFrame() }.getOrNull()?.takeUnless { previous != null && it.contentEquals(previous) }?.let(modelJpeg)
+        }
         val hasCamera = c.vision && provider != Provider.GROK
         val peek = if (onDemandCamera) VoiceOnlyCameraPeek() else null
         val capturePhoto: (suspend () -> ByteArray?)? = when {
@@ -2412,7 +2441,7 @@ class Assistant(
                         source = TurnSource.LIVE_AI,
                         session = session,
                         conversation = "live-$session",
-                        routeEpoch = epoch, contextScope = "live",
+                        routeEpoch = epoch, contextScope = "live-model",
                         remembered = remembered,
                         actions = actions,
                     ),
@@ -2668,7 +2697,9 @@ class Assistant(
             }
         }
         val asked = currentTimeMillis()
-        val waiting = PendingImage(interaction)
+        val epoch = l.route(interaction)
+        if (!routeMatches(epoch, store.config.value.routeEpoch)) return null
+        val waiting = PendingImage(interaction, epoch, setOf(visual.imageUuid, visual.captureHandle).filter { it.isNotBlank() }.toSet(), l.localAtStart || store.config.value.localOnly)
         pending = waiting
         try {
             early?.let { offerEarly(it) }
@@ -2714,21 +2745,23 @@ class Assistant(
     }
 
     /** Hand [bytes] to the question waiting for a photo; true once it has one. */
-    private fun offerImage(bytes: ByteArray, from: String): Boolean {
+    private fun offerImage(bytes: ByteArray, from: String, id: String, epoch: String, expected: PendingImage? = null): Boolean {
         val waiting = pending ?: return false
+        if (expected != null && waiting !== expected || !routeMatches(epoch, waiting.epoch) || !routeMatches(epoch, store.config.value.routeEpoch) || !waiting.accepts(id)) return false
         if (waiting.image.isCompleted) return true
         val jpeg = modelJpeg(bytes)
         if (jpeg == null) {
             say("A file of ${bytes.size / 1000} KB from $from is not an image I can read: ${hex(bytes)}")
             return false
         }
+        if (pending !== waiting || !routeMatches(epoch, store.config.value.routeEpoch)) return false
         if (waiting.image.complete(jpeg)) say("Got the photo from $from, ${bytes.size / 1000} KB")
         return true
     }
 
     // Used once: a later question must not get it.
     private fun offerEarly(got: EarlyImage) {
-        if (offerImage(got.bytes, got.from) && early === got) early = null
+        if (offerImage(got.bytes, got.from, got.id, got.epoch) && early === got) early = null
     }
 
     /**
@@ -3205,6 +3238,7 @@ class Assistant(
         // Names and messages come in braces.
         val text = f[1].asText().filter { it != '{' && it != '}' }.trim()
         val id = f[2].asText()
+        if (!l.routeCurrent(id)) return
         // The log never holds the words: they are someone's message.
         val line = "a line of ${text.length} characters (${f[8].asText().take(40).ifEmpty { "no source" }})"
         if (text.isEmpty() || id.isEmpty() || l.s0 == null) return say("The glasses asked for $line; left to them")
@@ -3217,14 +3251,14 @@ class Assistant(
         val asked = monoNanos()
         // The phone's own voice: a notification goes to no speech service.
         val packets = try {
-            withTimeoutOrNull(LINE_VOICE_MS) { voice.speak(text, voice.languageOf(text, spoken(l))) }
+            withTimeoutOrNull(LINE_VOICE_MS) { voice.speakOffline(text, voice.languageOf(text, spoken(l))) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             return say("Could not voice $line, left to the glasses: ${e.message}")
         }
         if (packets == null) return say("No voice for $line in ${LINE_VOICE_MS / 1000} s; left to the glasses")
-        val goes = { link === l && l.voiced == voiced && id !in l.closed && id !in l.claimed }
+        val goes = { l.routeCurrent(id) && l.voiced == voiced && id !in l.closed && id !in l.claimed }
         if (!goes() || busy() || !l.playing.tryLock()) return say("A turn came, or the glasses ended theirs, before $line; left to them")
         try {
             val began = (monoNanos() - asked) / 1_000_000
@@ -3312,7 +3346,7 @@ class Assistant(
         val id = Uuid.random().toString()
         val selected = store.config.value
         record(TurnRecord(id, currentTimeMillis(), question.trim(), source = TurnSource.PHONE, conversation = conversation.orEmpty(), localOnly = selected.localOnly, routeEpoch = selected.routeEpoch))
-        scope.launch { answerHere(id) }
+        launchAppAnswer(id)
         return id
     }
 
@@ -3326,13 +3360,13 @@ class Assistant(
         record(TurnRecord(id, currentTimeMillis(), text, source = TurnSource.PHONE, conversation = conversation.orEmpty(), localOnly = selected.localOnly, routeEpoch = selected.routeEpoch))
         val t = Typed(id, text)
         typed = t
-        connection.submit { if (!t.asked.isCompleted) it.sendOnService(SVC_STATUS, SnApp.MT_SNINTENT, textQueryIntent(text)) }
+        connection.submit { if (!t.asked.isCompleted && routeMatches(selected.routeEpoch, store.config.value.routeEpoch)) it.sendOnService(SVC_STATUS, SnApp.MT_SNINTENT, textQueryIntent(text)) }
         say("Asked the Display a question of ${text.length} characters")
-        scope.launch {
+        launchAppAnswer(id) {
             val started = withTimeoutOrNull(TYPED_WAIT_MS) { t.started.await() } != null
             if (started) withTimeoutOrNull(TYPED_WAIT_MS) { t.asked.await() }
             // Taken by the glasses' words meanwhile, or now by the app.
-            if (!t.asked.complete(Unit)) return@launch
+            if (!t.asked.complete(Unit)) return@launchAppAnswer
             link?.typedOf?.let { typed -> typed.filterValues { it == id }.keys.forEach { typed.remove(it) } }
             if (typed === t) typed = null
             say(if (started) "The Display started the typed question but did not ask it; answering in the app" else "The Display did not take the typed question; answering in the app")
@@ -3347,7 +3381,7 @@ class Assistant(
     fun askAgain(id: String) {
         val turn = diary.turn(id) ?: return
         if (turn.from.isNotEmpty()) return
-        if (!routeMatches(turn.routeEpoch, store.config.value.routeEpoch)) {
+        if (turn.contextScope != "main" || !routeMatches(turn.routeEpoch, store.config.value.routeEpoch)) {
             update(id) { it.copy(problem = "Assistant destination changed; start a new question") }; return
         }
         if ((turn.localOnly || turn.offline) && !store.config.value.localOnly) {
@@ -3356,7 +3390,7 @@ class Assistant(
         }
         if (turn.note != null) return voiceNotes.again(id)
         diary.update(id) { it.copy(answer = "", problem = "", remembered = emptyList(), actions = emptyList(), localOnly = it.localOnly || it.offline || store.config.value.localOnly, offline = false, modelMs = 0) }
-        scope.launch { answerHere(id) }
+        launchAppAnswer(id)
     }
 
     /** The conversation a question asked now from the app would continue, or null when it would start a new one. */
@@ -3377,8 +3411,11 @@ class Assistant(
                     audio = audio, did = did, budgetMs = PHONE_BUDGET_MS, onlyOnPhone = turn.localOnly || turn.offline, expectedRouteEpoch = turn.routeEpoch, onLocalSelection = { update(id) { it.copy(localOnly = true) } },
                 )
             }
+            if (!routeMatches(turn.routeEpoch, store.config.value.routeEpoch)) return
             diary.update(id) { it.copy(answer = reply.text, problem = "", remembered = reply.remembered, actions = reply.actions, offline = reply.offline, modelMs = currentTimeMillis() - started) }
         } catch (error: Exception) {
+            if (!routeMatches(turn.routeEpoch, store.config.value.routeEpoch)) return
+            if (error is CancellationException && error !is TimeoutCancellationException) throw error
             val why = if (error is TimeoutCancellationException) "no answer in ${PHONE_BUDGET_MS / 1000} s" else error.why() + lanHint(error)
             say("The model did not answer in the app: $why")
             val done = error is NothingSaid && (did.worked || did.running)
@@ -3449,7 +3486,7 @@ class Assistant(
     /** Into the diary, in the open conversation unless it names its own. */
     private fun record(input: TurnRecord) {
         val current = store.config.value
-        val turn = input.copy(localOnly = input.localOnly || current.localOnly, routeEpoch = input.routeEpoch.ifBlank { current.routeEpoch }, contextScope = if (input.source == TurnSource.LIVE_AI) "live" else if (input.from.isNotBlank()) "external" else input.contextScope)
+        val turn = input.copy(localOnly = input.localOnly || current.localOnly, routeEpoch = input.routeEpoch.ifBlank { current.routeEpoch }, contextScope = if (input.source == TurnSource.LIVE_AI && input.contextScope == "main") "live-model" else if (input.from.isNotBlank()) "external" else input.contextScope)
         if (turn.conversation.isNotEmpty()) return diary.record(turn)
         // A follow-up continues the open conversation; a new "Hey Meta" only if it comes right after the last turn.
         val window = if (link?.fresh?.contains(turn.interactionId) == true) minOf(windowMs(), FRESH_WINDOW_MS) else windowMs()

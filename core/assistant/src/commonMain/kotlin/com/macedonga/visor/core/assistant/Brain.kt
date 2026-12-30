@@ -214,6 +214,7 @@ private class Turn(
     val draft: Draft? = null,
     val localToolsOnly: Boolean = false,
     val routeEpoch: String = "",
+    val contextScope: String = "main",
 ) {
     // The model may search the web, so its words may hold sources.
     var searching = false
@@ -320,7 +321,7 @@ class Brain(
     /** The models on the phone itself, which one can pick or which stand in without internet. */
     internal val onPhone: OnPhone,
 ) {
-    internal val errands = Errands(diary, errandNotices, ::phrase)
+    internal val errands = Errands(diary, errandNotices) { text, locale, epoch -> phrase(text, locale, expectedRouteEpoch = epoch) }
 
     // Only the tools of what the phone gives.
     private val phoneTools = phone?.let(::PhoneTools)
@@ -373,6 +374,7 @@ class Brain(
         budgetMs: Long? = null,
         onlyOnPhone: Boolean = false,
         expectedRouteEpoch: String? = null,
+        contextScope: String = "main",
         onLocalSelection: () -> Unit = {},
         say: ((piece: String, heardAudio: Boolean) -> Boolean)? = null,
     ): Reply = withContext(Dispatchers.IO) {
@@ -399,7 +401,7 @@ class Brain(
         }
         val c = (if (byPhrase) selected.phraseConfig?.also(::cleared) else null) ?: ready(selected)
         suspend fun by(c: AssistantConfig, wav: ByteArray?, say: ((String, Boolean) -> Boolean)?) = answerBy(
-            c, question, locale, past, image, note, audience, glasses, canEnd, capturePhoto, cameraAction, wav, fallbackQuestion, did, quiet, conversation.takeUnless { byPhrase }, until, selected.localOnly, say,
+            c, question, locale, past, image, note, audience, glasses, canEnd, capturePhoto, cameraAction, wav, fallbackQuestion, did, quiet, conversation.takeUnless { byPhrase }, until, selected.localOnly, if (byPhrase) "phrase" else contextScope, say,
         )
         val spare = spare(c) ?: return@withContext by(c, audio, say)
         // The phone's model takes no sound: it needs the words.
@@ -433,9 +435,9 @@ class Brain(
     private suspend fun answerBy(
         c: AssistantConfig, question: String, locale: Locale, past: List<Exchange>, image: ByteArray?, note: String, audience: Audience, glasses: GlassesToolbox?,
         canEnd: Boolean, capturePhoto: (suspend () -> ByteArray?)?, cameraAction: (suspend (CameraAction) -> Boolean)?, audio: ByteArray?, fallbackQuestion: String,
-        did: Deeds, quiet: Boolean, conversation: String?, until: Long?, localToolsOnly: Boolean, say: ((piece: String, heardAudio: Boolean) -> Boolean)?,
+        did: Deeds, quiet: Boolean, conversation: String?, until: Long?, localToolsOnly: Boolean, contextScope: String, say: ((piece: String, heardAudio: Boolean) -> Boolean)?,
     ): Reply {
-        if (c.provider == Provider.AGENT) return askAgent(c, question.ifBlank { fallbackQuestion }, past, image, audience, locale, did, until)
+        if (c.provider == Provider.AGENT) return askAgent(c, question.ifBlank { fallbackQuestion }, past, image, audience, locale, did, until, contextScope)
         // The tools never stand in the way of an answer: without them the model still answers.
         val own = c.provider == Provider.PHONE
         val box = if (own) Toolbox(emptyList(), "") else try {
@@ -448,7 +450,7 @@ class Brain(
         var usedAudio = false
         val draft = say?.let { Draft { piece -> it(piece, usedAudio) } }
         val turn = Turn(box, image, glasses?.described(), canEnd, capturePhoto, cameraAction, if (own) emptyList() else appTools.tools(), audience, did, quiet && c.provider != Provider.MUSE && !own, conversation.takeIf { !own },
-            question.ifBlank { fallbackQuestion }, locale, until, draft = draft, localToolsOnly = localToolsOnly, routeEpoch = c.routeEpoch)
+            question.ifBlank { fallbackQuestion }, locale, until, draft = draft, localToolsOnly = localToolsOnly, routeEpoch = c.routeEpoch, contextScope = contextScope)
         val lasting = (if (c.provider == Provider.MUSE) museGuide(audience, locale, canEnd) else if (own) phoneModelPrompt(c, audience, locale) else (if (audience == Audience.PHONE) PHONE_PROMPT else SYSTEM_PROMPT) +
             (if (audience == Audience.GLASSES) " The glasses are set to ${locale.getDisplayLanguage(ENGLISH)}." else "") +
             memoryPrompt() +
@@ -461,10 +463,10 @@ class Brain(
         val clock = if (c.provider == Provider.MUSE) "" else clockPrompt()
         // Muse gets no notes of what the tools did.
         val told = if (c.provider == Provider.MUSE) emptySet() else past.takeLast(MAX_EXCHANGES).flatMap { e -> e.actions.map { it.errand } }.toSet()
-        val news = if (own) "" else errands.news(told)
+        val news = if (own) "" else errands.news(told, c.routeEpoch, contextScope)
         val photos = if (c.provider != Provider.MUSE && (image != null || capturePhoto != null) && turn.box.tools.isNotEmpty()) PHOTO_PROMPT else ""
         fun systemFor(withAudio: Boolean) = Prompt(
-            lasting, clock + news + (if (own) "" else approvalsPrompt()) + photos + (if (withAudio) audioPrompt() else "") + if (note.isNotBlank()) " $note" else "",
+            lasting, clock + news + photos + (if (withAudio) audioPrompt() else "") + if (note.isNotBlank()) " $note" else "",
         )
         var recent = if (own) past.takeLast(PHONE_MODEL_EXCHANGES).map { it.copy(image = null) } else past.takeLast(MAX_EXCHANGES)
         // Text read out word for word is long.
@@ -579,7 +581,7 @@ class Brain(
         }
         val apps = appTools.tools()
         val described = glasses?.described()
-        val seed = Turn(box, glasses = described, capturePhoto = capturePhoto, cameraAction = cameraAction, apps = apps, locale = locale, live = true, routeEpoch = c.routeEpoch)
+        val seed = Turn(box, glasses = described, capturePhoto = capturePhoto, cameraAction = cameraAction, apps = apps, locale = locale, live = true, routeEpoch = c.routeEpoch, contextScope = "live-model")
         val allSpecs = specs(c, seed)
         val system = SYSTEM_PROMPT +
             " The glasses are set to ${locale.getDisplayLanguage(ENGLISH)}." +
@@ -589,7 +591,7 @@ class Brain(
             (if ((hasCamera || capturePhoto != null) && box.tools.isNotEmpty()) PHOTO_PROMPT else "") +
             (if (c.lowVision) LOW_VISION else "") +
             (if (c.instructions.isNotBlank()) " " + c.instructions else "") +
-            clockPrompt() + errands.news(emptySet()) +
+            clockPrompt() + errands.news(emptySet(), c.routeEpoch, "live-model") +
             if (note.isNotBlank()) " $note" else ""
         val openAi = JSONArray()
         val gemini = JSONArray()
@@ -603,7 +605,7 @@ class Brain(
         LiveToolset(system, openAi, gemini) { rawName, input, latestFrame, did ->
             withContext(Dispatchers.IO) {
                 val name = rawName.removePrefix("$NAMESPACE.").removePrefix("${NAMESPACE}__")
-                val turn = Turn(box, photo = latestFrame, glasses = described, capturePhoto = capturePhoto, cameraAction = cameraAction, apps = apps, did = did, locale = locale, live = true, routeEpoch = c.routeEpoch)
+                val turn = Turn(box, photo = latestFrame, glasses = described, capturePhoto = capturePhoto, cameraAction = cameraAction, apps = apps, did = did, locale = locale, live = true, routeEpoch = c.routeEpoch, contextScope = "live-model")
                 turn.appNames.putAll(seed.appNames)
                 val out = runTool(name, input, turn)
                 LiveToolOutcome(out, if (name == PHOTO_TOOL && !out.isError) turn.photo else null)
@@ -723,12 +725,12 @@ class Brain(
 
     /** The answer of the agent that answers everything. What it cannot say in time it says in a notification. */
     private suspend fun askAgent(
-        c: AssistantConfig, question: String, past: List<Exchange>, image: ByteArray?, audience: Audience, locale: Locale, did: Deeds, until: Long?,
+        c: AssistantConfig, question: String, past: List<Exchange>, image: ByteArray?, audience: Audience, locale: Locale, did: Deeds, until: Long?, contextScope: String,
     ): Reply {
         check(question.isNotBlank()) { "no question was heard" }
         val agent = agents.store.get(c.agent) ?: throw AgentError(AgentError.Why.GONE, c.agentName, "the agent was removed")
         var failed: Exception? = null
-        val call = agentCall(agent, question, image, how(audience, locale, c), question, locale, true, past) { failed = it }
+        val call = agentCall(agent, question, image, how(audience, locale, c), question, locale, true, past, epoch = c.routeEpoch, contextScope = contextScope) { failed = it }
         val left = until?.let { it - Turn.clock() - AGENT_WORDS_MS } ?: Long.MAX_VALUE
         val result = errands.run(call, left.coerceIn(Turn.MIN_WAIT_MS, if (audience == Audience.PHONE) AGENT_PHONE_WAIT_MS else Turn.MAX_WAIT_MS), did)
         failed?.let { throw it }
@@ -742,11 +744,12 @@ class Brain(
     /** A task for [agent]. As the [whole] answer its words go to the wearer as they are, and [failed] gets what went wrong. */
     private fun agentCall(
         agent: Agent, task: String, image: ByteArray?, how: String, question: String, locale: Locale, whole: Boolean, past: List<Exchange> = emptyList(),
+        epoch: String, contextScope: String,
         failed: (Exception) -> Unit = {},
     ): ErrandCall {
         val line = ToolAction(agent.name, task.take(MAX_TASK_LINE), false, kind = AGENT_KIND)
         val held = CompletableDeferred<Unit>()
-        return ErrandCall("agent ${agent.id} $task", line, whole, question, locale, LONGEST_TASK_MS, whole, held) {
+        return ErrandCall("agent ${agent.id} $task", line, whole, question, locale, LONGEST_TASK_MS, whole, held, routeEpoch = epoch, contextScope = contextScope) {
             try {
                 val said = agents.ask(agent.id, AgentTask(task, how, image, past.map { it.asked() to it.answer }.filter { it.second.isNotEmpty() }, held = { held.complete(Unit) }))
                 ToolResult(said, false) to if (whole) null else line.copy(ok = true)
@@ -867,18 +870,13 @@ class Brain(
         // Also when the last one ended since the model was offered it.
         if (name == ERRANDS_TOOL && name !in turn.appNames) {
             turn.did.words(name, true)
-            return errands.ask(input.optString("id").trim())
+            return errands.ask(input.optString("id").trim(), turn.routeEpoch, turn.contextScope)
         }
-        if (name == DENY_TOOL && name !in turn.appNames) {
-            turn.did.words(name, true)
-            val waiting = agents.approvals.value
-            waiting.forEach { agents.resolve(it, false) }
-            return if (waiting.isEmpty()) ToolResult("nothing waits for approval now", true) else ToolResult("refused", false)
-        }
+        if (name == DENY_TOOL && name !in turn.appNames) return ToolResult("Review or refuse pending approvals on the phone", true)
         named().firstOrNull { it.first == name }?.takeIf { name !in turn.appNames }?.let { (_, agent) ->
             val task = input.optString("task").trim().ifEmpty { turn.question }
             val photo = if (input.optBoolean("photo")) turn.photo else null
-            val call = agentCall(agent, task, photo, how(turn.audience, turn.locale, config()), turn.question, turn.locale, false)
+            val call = agentCall(agent, task, photo, how(turn.audience, turn.locale, config()), turn.question, turn.locale, false, epoch = turn.routeEpoch, contextScope = turn.contextScope)
             return connected(call, turn).also { turn.did.words(name, true) }
         }
         val act = PHONE_ACTS[name]?.let { (what, field) ->
@@ -904,14 +902,14 @@ class Brain(
             val photo = turn.photo
             val same = written(input)
             val key = "${tool.server.id}/${tool.tool.name} $same" + if (PHOTO_BASE64 in same) photo.contentHashCode() else ""
-            val call = ErrandCall(key, tool.line(input), tool.looksUp, turn.question, turn.locale) { hub.call(tool, input, photo) }
+            val call = ErrandCall(key, tool.line(input), tool.looksUp, turn.question, turn.locale, routeEpoch = turn.routeEpoch, contextScope = turn.contextScope) { hub.call(tool, input, photo) }
             // The same server's own act tells that what was looked up was only for it.
             return connected(call, turn).also { turn.did.words(tool.server.id, tool.looksUp) }
         }
         // An app has 15 seconds to answer, which may be more than the wearer's answer can wait.
         val app = turn.appNames[name] ?: return ToolResult("unknown tool", true)
         val action = ToolAction(app.app, app.name, false)
-        val call = ErrandCall("${app.app}//${app.name} ${written(input)}", action, false, turn.question, turn.locale) {
+        val call = ErrandCall("${app.app}//${app.name} ${written(input)}", action, false, turn.question, turn.locale, routeEpoch = turn.routeEpoch, contextScope = turn.contextScope) {
             app.run(input).let { it to action.copy(ok = !it.isError, cut = it.unsure) }
         }
         return connected(call, turn)
@@ -944,12 +942,12 @@ class Brain(
     }
 
     /** A Live AI session keeps the tools it began with, so there it is offered wherever an errand can start. */
-    private fun offersErrands(turn: Turn) = errands.anyRunning || turn.live && (turn.box.tools.isNotEmpty() || turn.apps.isNotEmpty() || named().isNotEmpty())
+    private fun offersErrands(turn: Turn) = errands.anyRunning(turn.routeEpoch, turn.contextScope) || turn.live && (turn.box.tools.isNotEmpty() || turn.apps.isNotEmpty() || named().isNotEmpty())
 
     /** The wearer's recent conversations to choose from, or with an [id] of theirs that one, where the question then goes. */
     private fun goBack(id: String, turn: Turn, now: String): ToolResult {
         // A remote model may list, search or resume an old conversation via tools, not just ordinary follow-ups.
-        val earlier = diary.modelConversations(except = now, routeEpoch = turn.routeEpoch)
+        val earlier = if (turn.contextScope != "main") emptyList() else diary.modelConversations(except = now, routeEpoch = turn.routeEpoch)
         if (earlier.isEmpty()) return ToolResult("there is no earlier conversation", true)
         if (id.isEmpty()) {
             fun TurnRecord.about() = "\"" + question.ifBlank { answer }.take(MAX_LISTED_WORDS) + "\""
@@ -1011,7 +1009,7 @@ class Brain(
         phoneTools?.tools?.let(::addAll)
         handsetTools?.tools?.let(::addAll)
         named().forEach { (name, agent) -> add(Triple(name, "Hand a task to ${agent.name}, an agent of the wearer's own, and get its answer.", AGENT_SCHEMA)) }
-        if (agents.approvals.value.isNotEmpty()) add(Triple(DENY_TOOL, "Refuse what an agent waits for the wearer's approval of. Only when the wearer says no to it.", NO_INPUT))
+        // Pending approvals are shown on the phone only, not sent to another provider.
         turn.box.tools.forEach { add(Triple(it.name, it.help(), it.tool.schema)) }
         turn.glasses?.tools?.forEach { add(Triple(it.short, it.help, it.schema)) }
         // Apps' tools come last; one named like a tool above gets a "_" more, as two apps' tools do.
