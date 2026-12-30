@@ -20,8 +20,12 @@ fun main() {
         diary.record(turn("next-private", 200, true))
         diary.record(turn("next-cloud", 300, false))
         diary.record(turn("legacy", 310, false, epoch = ""))
-        diary.record(turn("phrase-1", 320, false, context = "phrase"))
-        diary.record(turn("live-1", 330, false, context = "live"))
+        val phrase = turn("phrase-1", 320, false, context = "phrase")
+        diary.record(phrase)
+        diary.record(phrase.copy(contextScope = "main")) // Duplicate cannot grant broad sharing.
+        diary.record(turn("live-text", 330, false, context = "live-text"))
+        diary.record(turn("live-model", 335, false, context = "live-model"))
+        diary.record(turn("external", 337, false, context = "external"))
         diary.record(turn("cloud-B", 340, false, epoch = "cloud-B"))
         val days = java.io.File(root, "days")
         val end = System.nanoTime() + 8_000_000_000L
@@ -37,12 +41,15 @@ fun main() {
         check(loaded.modelConversations("other", "cloud-A").flatten().map { it.interactionId } == listOf("ordinary", "next-cloud"))
         check(loaded.summaryTurns(secret.date, "cloud-A").map { it.interactionId } == listOf("ordinary", "next-cloud"))
         check(loaded.modelPast(checkNotNull(loaded.turn("cloud-B"))).isEmpty())
-        check(loaded.modelPast(checkNotNull(loaded.turn("live-1"))).isEmpty())
+        check(loaded.modelPast(checkNotNull(loaded.turn("live-text"))).isEmpty())
+        check(loaded.modelPast(checkNotNull(loaded.turn("live-model"))).isEmpty())
+        check(loaded.modelPast(checkNotNull(loaded.turn("external"))).isEmpty())
+        check(checkNotNull(loaded.turn("phrase-1")).contextScope == "phrase")
         check(loaded.modelPast(checkNotNull(loaded.turn("phrase-1"))).isEmpty())
         check(loaded.summaryTurns(secret.date, "cloud-B").map { it.interactionId } == listOf("cloud-B"))
         check(loaded.modelConversations("other", "").isEmpty())
-        check(routeMatches("cloud-A", "cloud-A") && !routeMatches("local-A", "cloud-A") && !routeMatches("", ""))
-        check(loaded.turns.value.size == 8)
+        check(routeMatches("cloud-A", "cloud-A") && !routeMatches("local-A", "cloud-A") && !routeMatches("", "") && !routeMatches("cloud-A", "") && !routeMatches("", "cloud-A"))
+        check(loaded.turns.value.size == 10)
         println("Diary reload, local follow-up, cloud context/photo, conversation lookup and daily summary passed")
     } finally { root.deleteRecursively() }
 }
