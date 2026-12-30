@@ -7,7 +7,7 @@ internal fun sameAnswerDestination(a: AssistantConfig, b: AssistantConfig): Bool
     if (a.provider != b.provider) return false
     return when (a.provider) {
         Provider.PHONE -> a.onPhone == b.onPhone
-        Provider.AGENT -> a.agent == b.agent
+        Provider.AGENT -> a.agent == b.agent && a.agentGeneration == b.agentGeneration
         Provider.MUSE -> a.muse == b.muse && a.museOneChat == b.museOneChat
         Provider.CHATGPT -> a.chatGpt == b.chatGpt && a.model == b.model
         else -> a.apiKey == b.apiKey && a.api == b.api && a.model == b.model && a.linesModel == b.linesModel

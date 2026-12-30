@@ -621,7 +621,7 @@ fun AssistantSettingsPage(model: AssistantSettings, onLogin: () -> Unit, open: (
                     model.store.switchProvider(picked)
                     if (picked == Provider.PHONE && !model.store.config.value.hasModel) open(OnPhoneKey)
                 }
-                else agents.firstOrNull { it.id == picked }?.let { model.store.answerWith(it.id, it.name) }
+                else agents.firstOrNull { it.id == picked }?.let { model.store.answerWith(it.id, it.name, generation = it.routeGeneration) }
             },
             onDismiss = { sheet = null },
         )

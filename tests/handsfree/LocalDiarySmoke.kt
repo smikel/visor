@@ -50,6 +50,11 @@ fun main() {
         check(loaded.modelConversations("other", "").isEmpty())
         check(routeMatches("cloud-A", "cloud-A") && !routeMatches("local-A", "cloud-A") && !routeMatches("", "") && !routeMatches("cloud-A", "") && !routeMatches("", "cloud-A"))
         check(staleRoute(null, "cloud-B") && staleRoute("local-A", "cloud-B") && !staleRoute("cloud-B", "cloud-B"))
+        check(matchedRouteImage(false, setOf("capture-1"), "capture-1"))
+        check(!matchedRouteImage(false, setOf("capture-1"), "capture-old"))
+        check(!matchedRouteImage(false, emptySet(), "capture-1"))
+        check(!matchedRouteImage(false, setOf(""), ""))
+        check(matchedRouteImage(true, emptySet(), ""))
         check(loaded.turns.value.size == 10)
         println("Diary reload, local follow-up, cloud context/photo, conversation lookup and daily summary passed")
     } finally { root.deleteRecursively() }

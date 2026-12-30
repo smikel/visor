@@ -65,8 +65,9 @@ internal fun QuickProviderEntry(model: MetaAiModel, onSettings: () -> Unit) {
         }
         agents.forEach { a ->
             val service = AiService("agent ${a.id}", a.name)
-            add(Choice(Provider.AGENT, a.id, a.name, "$online · ${a.kind.title.ifBlank { selectedDefault }}",
-                a.enabled, consent[service.id] == true, config.provider == Provider.AGENT && config.agent == a.id))
+            val detail = listOfNotNull(online, a.kind.title.takeIf { it.isNotBlank() }, safeHost(a.url), a.model.takeIf { it.isNotBlank() }).joinToString(" · ")
+            add(Choice(Provider.AGENT, a.id, a.name, detail,
+                a.enabled, consent[service.id] == true, config.provider == Provider.AGENT && config.agent == a.id && config.agentGeneration == a.routeGeneration))
         }
     }
     var opened by remember { mutableStateOf(false) }
@@ -132,7 +133,7 @@ internal fun QuickProviderEntry(model: MetaAiModel, onSettings: () -> Unit) {
             val same = store.config.value.routeEpoch == openingEpoch && choices.any { it == choice }
             val switched = same && when (choice.provider) {
                 Provider.PHONE -> store.selectQuickProvider(Provider.PHONE, choice.key, phoneReady = phone.state.value[choice.key] == ModelState.Ready, expected = expected)
-                Provider.AGENT -> model.assistant.agents.store.get(choice.key)?.takeIf { it.enabled && it == expectedAgent }?.let { a -> store.answerWith(a.id, a.name, quick = true) } == true
+                Provider.AGENT -> model.assistant.agents.store.get(choice.key)?.takeIf { it.enabled && it == expectedAgent }?.let { a -> store.answerWith(a.id, a.name, quick = true, generation = a.routeGeneration) } == true
                 else -> store.selectQuickProvider(choice.provider, expected = expected)
             }
             closePending()

@@ -720,7 +720,7 @@ class Assistant(
 
     /** A photo this side is waiting for, for one interaction. */
     private class PendingImage(val interaction: String, val epoch: String, val ids: Set<String>, val unbound: Boolean) {
-        fun accepts(id: String) = unbound || id.isNotBlank() && id in ids
+        fun accepts(id: String) = matchedRouteImage(unbound, ids, id)
         val image = CompletableDeferred<ByteArray>()
         // What came while the photo was awaited, by source, for the log when none did.
         private val seen = ConcurrentHashMap<String, Int>()

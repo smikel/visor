@@ -46,17 +46,22 @@ class QuickProviderStoreTest {
     @Test fun agentChoiceNeedsExactPermissionAndUsesFreshAtomicEpoch() {
         val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("quick-agent", Context.MODE_PRIVATE)
         val s = AssistantConfigStore(prefs)
-        assertFalse(s.answerWith("a", "Synthetic agent A", quick = true))
+        assertFalse(s.answerWith("a", "Synthetic agent A", quick = true, generation = "generation-a"))
         s.answer(AiService("agent a", "Synthetic agent A"), true)
-        assertTrue(s.answerWith("a", "Synthetic agent A", quick = true))
+        assertTrue(s.answerWith("a", "Synthetic agent A", quick = true, generation = "generation-a"))
         val a = s.config.value
         assertEquals(Provider.AGENT, a.provider)
         assertEquals("a", a.agent)
-        assertFalse(s.answerWith("b", "Synthetic agent B", quick = true))
+        assertFalse(s.answerWith("b", "Synthetic agent B", quick = true, generation = "generation-b"))
         assertEquals(a, s.config.value)
         s.answer(AiService("agent b", "Synthetic agent B"), true)
-        assertTrue(s.answerWith("b", "Synthetic agent B", quick = true))
+        assertTrue(s.answerWith("b", "Synthetic agent B", quick = true, generation = "generation-b"))
         assertEquals("b", s.config.value.agent)
         assertNotEquals(a.routeEpoch, s.config.value.routeEpoch)
+        val prior = s.config.value.routeEpoch
+        assertTrue(s.answerWith("b", "Synthetic agent B", quick = true, generation = "changed-endpoint"))
+        assertEquals("changed-endpoint", s.config.value.agentGeneration)
+        assertNotEquals(prior, s.config.value.routeEpoch)
+        assertEquals("changed-endpoint", AssistantConfigStore(prefs).config.value.agentGeneration)
     }
 }

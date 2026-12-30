@@ -219,7 +219,7 @@ fun AgentPage(model: AssistantSettings, id: String, onLogin: () -> Unit, onGone:
         return
     }
     val status = statuses[id]
-    val answers = config.provider == Provider.AGENT && config.agent == id
+    val answers = config.provider == Provider.AGENT && config.agent == id && config.agentGeneration == agent.routeGeneration
     val waiting = approvals.filter { it.agentId == id }
     var sheet by rememberSaveable { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -229,7 +229,7 @@ fun AgentPage(model: AssistantSettings, id: String, onLogin: () -> Unit, onGone:
     LaunchedEffect(id) { if (!offline) hub.check(id) }
     fun rename(name: String) {
         hub.store.update(id) { it.copy(name = name) }
-        if (answers) model.store.answerWith(id, name)
+        if (answers) model.store.answerWith(id, name, generation = agent.routeGeneration)
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -259,7 +259,7 @@ fun AgentPage(model: AssistantSettings, id: String, onLogin: () -> Unit, onGone:
                             })
                         },
                         if (agent.enabled) row {
-                            ToggleRow(stringResource(Res.string.agent_answer_all), answers, onChange = { on -> model.store.answerWith(id.takeIf { on }, agent.name) })
+                            ToggleRow(stringResource(Res.string.agent_answer_all), answers, onChange = { on -> model.store.answerWith(id.takeIf { on }, agent.name, generation = agent.routeGeneration) })
                         } else null,
                         { ValueRow(stringResource(Res.string.agent_name_say), agent.name, onClick = { sheet = "name" }) },
                         if (agent.kind.pushes) row {

@@ -43,13 +43,18 @@ data class Agent(
     val account: String = "",
     // The conversation to go on with, where the agent's side needs it named.
     val session: String = "",
+    /** Opaque identity of this configured destination, not a credential hash. */
+    val routeGeneration: String = Uuid.random().toString(),
 ) {
     /** What a connection depends on: when it changes, an open one is let go. */
     val connectionKey: String get() = listOf(url, secret, model, seed, dot, account).joinToString("|")
 
+    internal fun sameRoute(other: Agent): Boolean = kind == other.kind && enabled == other.enabled &&
+        url == other.url && secret == other.secret && model == other.model && seed == other.seed && dot == other.dot && account == other.account
+
     fun toJson(withSecrets: Boolean = true): JSONObject = JSONObject()
         .put("id", id).put("kind", kind.name).put("name", name).put("enabled", enabled).put("url", url).put("model", model)
-        .put("readAloud", readAloud).put("dot", dot).put("account", account)
+        .put("readAloud", readAloud).put("dot", dot).put("account", account).put("routeGeneration", routeGeneration)
         .apply { if (withSecrets) put("secret", secret).put("seed", seed).put("session", session) }
 
     companion object {
@@ -58,6 +63,7 @@ data class Agent(
             enabled = o.optBoolean("enabled", true), url = o.optString("url"), secret = o.optString("secret"), model = o.optString("model"),
             seed = o.optString("seed"), readAloud = o.optBoolean("readAloud"), dot = o.optString("dot"), account = o.optString("account"),
             session = o.optString("session"),
+            routeGeneration = o.optString("routeGeneration").ifBlank { Uuid.random().toString() },
         )
     }
 }
@@ -69,10 +75,16 @@ class AgentStore(private val prefs: Prefs) {
 
     fun get(id: String): Agent? = _agents.value.firstOrNull { it.id == id }
 
-    fun add(agent: Agent) = synchronized(this) { save(_agents.value.filter { it.id != agent.id } + agent) }
+    fun add(agent: Agent) = synchronized(this) {
+        val prior = _agents.value.firstOrNull { it.id == agent.id }
+        save(_agents.value.filter { it.id != agent.id } + normalized(agent, prior))
+    }
+
+    private fun normalized(next: Agent, prior: Agent?): Agent = next.copy(routeGeneration =
+        if (prior != null && prior.sameRoute(next) && prior.routeGeneration.isNotBlank()) prior.routeGeneration else Uuid.random().toString())
 
     /** Changes [id] in place; an agent removed meanwhile stays removed. */
-    fun update(id: String, change: (Agent) -> Agent) = synchronized(this) { save(_agents.value.map { if (it.id == id) change(it) else it }) }
+    fun update(id: String, change: (Agent) -> Agent) = synchronized(this) { save(_agents.value.map { if (it.id == id) normalized(change(it), it) else it }) }
 
     fun remove(id: String) = synchronized(this) { save(_agents.value.filter { it.id != id }) }
 
@@ -83,7 +95,12 @@ class AgentStore(private val prefs: Prefs) {
 
     private fun load(): List<Agent> = runCatching {
         val a = JSONArray(prefs.getString(KEY, "[]") ?: "[]")
-        (0 until a.length()).mapNotNull { runCatching { Agent.from(a.getJSONObject(it)) }.getOrNull() }
+        val loaded = (0 until a.length()).mapNotNull { runCatching { Agent.from(a.getJSONObject(it)) }.getOrNull() }
+        // Persist migrating opaque IDs once, so a restart is not an edit of the agent's route.
+        if ((0 until a.length()).any { a.optJSONObject(it)?.optString("routeGeneration").isNullOrBlank() }) {
+            prefs.edit().putString(KEY, JSONArray(loaded.map { it.toJson() }).toString()).apply()
+        }
+        loaded
     }.getOrDefault(emptyList())
 
     /** The backup's "agents" section. Their keys go in only with [includeKeys]. */
@@ -139,6 +156,7 @@ class AgentError(val why: Why, val agent: String, message: String) : IllegalStat
 data class Approval(
     val id: String, val agentId: String, val agent: String, val what: String,
     val detail: String = "", val expiresAt: Long = 0, internal val kind: String = "", internal val run: String = "", internal val generation: Long = 0,
+    internal val routeGeneration: String = "",
 )
 
 /** A message an agent sent without being asked. */

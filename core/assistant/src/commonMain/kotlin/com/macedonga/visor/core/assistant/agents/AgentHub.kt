@@ -72,7 +72,7 @@ class AgentHub(val store: AgentStore, private val version: String, private val o
         scope.launch {
             store.agents.collect { list ->
                 val gone = synchronized(links) {
-                    links.filter { (id, link) -> list.none { it.id == id && it.enabled && it.connectionKey == link.first } }.also { links.keys -= it.keys }
+                    links.filter { (id, link) -> list.none { it.id == id && it.enabled && it.routeGeneration == link.first } }.also { links.keys -= it.keys }
                 }
                 for ((id, link) in gone) {
                     link.second.close()
@@ -95,7 +95,13 @@ class AgentHub(val store: AgentStore, private val version: String, private val o
     }
 
     private fun link(agent: Agent): AgentLink? = synchronized(links) {
-        links[agent.id]?.takeIf { it.first == agent.connectionKey }?.second ?: make(agent)?.also { links[agent.id] = agent.connectionKey to it }
+        if (store.get(agent.id)?.let { it.enabled && it.routeGeneration == agent.routeGeneration } != true) return@synchronized null
+        links[agent.id]?.let { previous ->
+            if (previous.first == agent.routeGeneration) return@synchronized previous.second
+            links.remove(agent.id)
+            previous.second.close()
+        }
+        make(agent)?.also { links[agent.id] = agent.routeGeneration to it }
     }
 
     private fun make(agent: Agent): AgentLink? {
@@ -106,13 +112,17 @@ class AgentHub(val store: AgentStore, private val version: String, private val o
                 if (phase != before && phase != AgentStatus.Phase.CONNECTING) note("${agent.kind.name.lowercase()} is ${phase.name.lowercase()}")
             }
             override fun asks(approval: Approval) {
-                _approvals.update { all -> all.filter { it.id != approval.id } + approval }
+                if (store.get(agent.id)?.routeGeneration != agent.routeGeneration) return
+                _approvals.update { all -> all.filter { it.id != approval.id } + approval.copy(routeGeneration = agent.routeGeneration) }
                 note("${agent.kind.name.lowercase()} asks for approval")
             }
             override fun settled(approvalId: String) = _approvals.update { all -> all.filter { it.id != approvalId } }
-            override fun open(approvals: List<Approval>) = _approvals.update { all -> all.filter { it.agentId != agent.id } + approvals }
+            override fun open(approvals: List<Approval>) {
+                if (store.get(agent.id)?.routeGeneration != agent.routeGeneration) return
+                _approvals.update { all -> all.filter { it.agentId != agent.id } + approvals.map { it.copy(routeGeneration = agent.routeGeneration) } }
+            }
             override fun says(id: String, text: String) {
-                if (store.get(agent.id)?.readAloud == true) _messages.tryEmit(AgentMessage(id, agent.id, store.get(agent.id)?.name ?: agent.name, text))
+                if (store.get(agent.id)?.let { it.readAloud && it.routeGeneration == agent.routeGeneration } == true) _messages.tryEmit(AgentMessage(id, agent.id, store.get(agent.id)?.name ?: agent.name, text))
             }
             override fun note(text: String) {
                 _notes.tryEmit(text)
@@ -128,11 +138,15 @@ class AgentHub(val store: AgentStore, private val version: String, private val o
     }
 
     /** Hands [task] to the agent [id] and waits for its answer. Throws [AgentError]. */
-    internal suspend fun ask(id: String, task: AgentTask): String {
+    internal suspend fun ask(id: String, task: AgentTask, expectedGeneration: String? = null): String {
         val agent = store.get(id)?.takeIf { it.enabled } ?: throw AgentError(Why.GONE, "", "the agent is off or removed")
+        if (expectedGeneration != null && (expectedGeneration.isBlank() || agent.routeGeneration != expectedGeneration))
+            throw AgentError(Why.GONE, agent.name, "Agent destination changed; select it again")
         val link = link(agent) ?: throw AgentError(Why.GONE, agent.name, "this phone cannot reach it")
         count(id, 1)
         try {
+            if (store.get(id)?.let { it.enabled && it.routeGeneration == agent.routeGeneration } != true)
+                throw AgentError(Why.GONE, agent.name, "Agent destination changed; select it again")
             return link.ask(task)
         } catch (e: AgentError) {
             _notes.tryEmit("${agent.kind.name.lowercase()} did not answer: ${e.message}")
@@ -175,7 +189,7 @@ class AgentHub(val store: AgentStore, private val version: String, private val o
         _approvals.update { all -> all.filter { it.id != approval.id } }
         scope.launch {
             try {
-                val agent = store.get(approval.agentId) ?: return@launch
+                val agent = store.get(approval.agentId)?.takeIf { it.enabled && approval.routeGeneration.isNotBlank() && it.routeGeneration == approval.routeGeneration } ?: return@launch
                 link(agent)?.resolve(approval, allow)
                 _notes.tryEmit("${agent.kind.name.lowercase()} was ${if (allow) "allowed" else "denied"}")
             } catch (e: CancellationException) {

@@ -648,8 +648,9 @@ class Brain(
         Provider.MUSE -> muse.write(system, text)
         Provider.AGENT -> {
             // An agent whose every task costs, or lands in the wearer's chat, writes nothing for Visor itself.
-            check(audio == null && agents.store.get(c.agent)?.kind?.writes == true) { "this agent writes only answers" }
-            agents.ask(c.agent, AgentTask(text, system, aside = true))
+            val agent = checkedSelectedAgent(c)
+            check(audio == null && agent.kind.writes) { "this agent writes only answers" }
+            agents.ask(c.agent, AgentTask(text, system, aside = true), expectedGeneration = agent.routeGeneration)
         }
         else ->
             if (audio != null && c.provider.search == WebSearch.GEMINI) gemini(c, model.ifBlank { c.answerModel }, system, emptyList(), text, null, audio, tokens, false, null)
@@ -728,7 +729,7 @@ class Brain(
         c: AssistantConfig, question: String, past: List<Exchange>, image: ByteArray?, audience: Audience, locale: Locale, did: Deeds, until: Long?, contextScope: String,
     ): Reply {
         check(question.isNotBlank()) { "no question was heard" }
-        val agent = agents.store.get(c.agent) ?: throw AgentError(AgentError.Why.GONE, c.agentName, "the agent was removed")
+        val agent = checkedSelectedAgent(c)
         var failed: Exception? = null
         val call = agentCall(agent, question, image, how(audience, locale, c), question, locale, true, past, epoch = c.routeEpoch, contextScope = contextScope) { failed = it }
         val left = until?.let { it - Turn.clock() - AGENT_WORDS_MS } ?: Long.MAX_VALUE
@@ -741,6 +742,10 @@ class Brain(
         return Reply(result.text.trim(), actions = did.actions)
     }
 
+    private fun checkedSelectedAgent(c: AssistantConfig): Agent = agents.store.get(c.agent)?.takeIf {
+        it.enabled && c.agentGeneration.isNotBlank() && it.routeGeneration == c.agentGeneration
+    } ?: throw AgentError(AgentError.Why.GONE, c.agentName, "Agent destination changed; select it again")
+
     /** A task for [agent]. As the [whole] answer its words go to the wearer as they are, and [failed] gets what went wrong. */
     private fun agentCall(
         agent: Agent, task: String, image: ByteArray?, how: String, question: String, locale: Locale, whole: Boolean, past: List<Exchange> = emptyList(),
@@ -749,9 +754,9 @@ class Brain(
     ): ErrandCall {
         val line = ToolAction(agent.name, task.take(MAX_TASK_LINE), false, kind = AGENT_KIND)
         val held = CompletableDeferred<Unit>()
-        return ErrandCall("agent ${agent.id} $task", line, whole, question, locale, LONGEST_TASK_MS, whole, held, routeEpoch = epoch, contextScope = contextScope) {
+        return ErrandCall("agent ${agent.id} ${agent.routeGeneration} $task", line, whole, question, locale, LONGEST_TASK_MS, whole, held, routeEpoch = epoch, contextScope = contextScope) {
             try {
-                val said = agents.ask(agent.id, AgentTask(task, how, image, past.map { it.asked() to it.answer }.filter { it.second.isNotEmpty() }, held = { held.complete(Unit) }))
+                val said = agents.ask(agent.id, AgentTask(task, how, image, past.map { it.asked() to it.answer }.filter { it.second.isNotEmpty() }, held = { held.complete(Unit) }), expectedGeneration = agent.routeGeneration)
                 ToolResult(said, false) to if (whole) null else line.copy(ok = true)
             } catch (e: CancellationException) {
                 throw e

@@ -56,6 +56,7 @@ data class AssistantConfig(
     // The agent that answers everything for the AGENT provider, by its id, and its name.
     val agent: String = "",
     val agentName: String = "",
+    val agentGeneration: String = "",
     // Who answered before it, for when it stops.
     val beforeAgent: Provider? = null,
     // The model on the phone, by its id, once one is there; and whether it answers when the provider cannot be reached.
@@ -97,7 +98,7 @@ data class AssistantConfig(
         Provider.OPENAI_COMPATIBLE -> true
         Provider.CHATGPT -> chatGpt.isNotEmpty()
         Provider.MUSE -> muse.isNotEmpty()
-        Provider.AGENT -> agent.isNotEmpty()
+        Provider.AGENT -> agent.isNotEmpty() && agentGeneration.isNotBlank()
         Provider.PHONE -> onPhone.isNotEmpty()
         else -> apiKey.isNotBlank()
     }
@@ -317,14 +318,14 @@ class AssistantConfigStore(private val prefs: Prefs) {
     }
 
     /** Has the exact agent answer, in one persisted and published config rather than a stale intermediate AGENT. */
-    fun answerWith(id: String?, name: String = "", quick: Boolean = false): Boolean = synchronized(this) {
+    fun answerWith(id: String?, name: String = "", quick: Boolean = false, generation: String = ""): Boolean = synchronized(this) {
         val c = _config.value
-        if (id == null && c.provider != Provider.AGENT) return@synchronized false
+        if (id == null && c.provider != Provider.AGENT || id != null && generation.isBlank()) return@synchronized false
         val to = if (id != null) Provider.AGENT else c.beforeAgent ?: Provider.CLAUDE
         val slots = savedSlots()
         val next = withProvider(c, to, slots).let {
-            if (id != null) it.copy(agent = id, agentName = name, beforeAgent = if (c.provider == Provider.AGENT) c.beforeAgent else c.provider)
-            else it.copy(agent = "", agentName = "", beforeAgent = null)
+            if (id != null) it.copy(agent = id, agentName = name, agentGeneration = generation, beforeAgent = if (c.provider == Provider.AGENT) c.beforeAgent else c.provider)
+            else it.copy(agent = "", agentName = "", agentGeneration = "", beforeAgent = null)
         }
         if (quick && (!next.hasModel || !allows(next.service))) return@synchronized false
         if (c.provider != to) { saveSlot(slots, c); prefs.edit().putString(SLOTS, slots.toString()).apply() }
@@ -462,7 +463,7 @@ class AssistantConfigStore(private val prefs: Prefs) {
             .putInt("answer_wait_s", next.answerWaitSeconds)
             .putString("chatgpt", next.chatGpt)
             .putString("muse", next.muse).putBoolean("muse_one_chat", next.museOneChat)
-            .putString("agent", next.agent).putString("agentName", next.agentName).putString("beforeAgent", next.beforeAgent?.name)
+            .putString("agent", next.agent).putString("agentName", next.agentName).putString("agent_generation", next.agentGeneration).putString("beforeAgent", next.beforeAgent?.name)
             .putString("onPhone", next.onPhone).putBoolean("withoutInternet", next.withoutInternet)
             .putString("live_provider", next.liveProvider?.name.orEmpty())
             .putString("live_api_key", next.liveApiKey)
@@ -525,6 +526,7 @@ class AssistantConfigStore(private val prefs: Prefs) {
             museOneChat = prefs.getBoolean("muse_one_chat", d.museOneChat),
             agent = prefs.getString("agent", d.agent).orEmpty(),
             agentName = prefs.getString("agentName", d.agentName).orEmpty(),
+            agentGeneration = prefs.getString("agent_generation", "").orEmpty(),
             beforeAgent = prefs.getString("beforeAgent", null)?.let { name -> Provider.entries.firstOrNull { it.name == name } },
             onPhone = prefs.getString("onPhone", d.onPhone).orEmpty(),
             withoutInternet = prefs.getBoolean("withoutInternet", d.withoutInternet),
