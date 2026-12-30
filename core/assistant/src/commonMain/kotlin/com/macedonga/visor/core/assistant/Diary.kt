@@ -113,8 +113,11 @@ class Diary(private val dir: File, legacyTurns: File, legacyPhotos: File) {
     // --- turns ---------------------------------------------------------------
 
     fun record(turn: TurnRecord) {
-        change { list -> (list.filterNot { it.interactionId == turn.interactionId } +
-            list.firstOrNull { it.interactionId == turn.interactionId }?.let { prior -> turn.copy(localOnly = prior.localOnly || turn.localOnly, routeEpoch = prior.routeEpoch) } ?: turn).sortedBy { it.at } }
+        change { list ->
+            val prior = list.firstOrNull { it.interactionId == turn.interactionId }
+            val saved = prior?.let { turn.copy(localOnly = it.localOnly || turn.localOnly, routeEpoch = it.routeEpoch, contextScope = it.contextScope) } ?: turn
+            (list.filterNot { it.interactionId == turn.interactionId } + saved).sortedBy { it.at }
+        }
         touch(turn.date)
     }
 
