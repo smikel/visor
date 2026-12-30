@@ -38,7 +38,8 @@ class PhoneHearing : SpeechIn {
         onProblem: (String) -> Unit,
         onDone: () -> Unit,
         keepAudio: Boolean,
-    ): Ears = RecognizerEars(locale, onUtterance, onProblem, onDone, keepAudio)
+        strictLocal: Boolean,
+    ): Ears = RecognizerEars(locale, onUtterance, onProblem, onDone, keepAudio && !strictLocal, strictLocal)
 
     // iOS holds its speech models itself: nothing is fetched, only said when the language has none.
     override fun prepare(locale: Locale, note: (String) -> Unit) {
@@ -80,6 +81,7 @@ private class RecognizerEars(
     private val onProblem: (String) -> Unit,
     private val onDone: () -> Unit,
     private val keepAudio: Boolean,
+    private val strictLocal: Boolean,
 ) : Ears {
     private val recorded = Recording()
     @Volatile private var decoder: MicOpusDecoder? = null
@@ -108,7 +110,7 @@ private class RecognizerEars(
 
     override fun start() {
         if (accepting || closed) return
-        val r = if (speechAllowed()) recognizerFor(locale)?.takeIf { it.isAvailable() } else null
+        val r = if (speechAllowed()) recognizerFor(locale)?.takeIf { it.isAvailable() && (!strictLocal || it.supportsOnDeviceRecognition) } else null
         if (r == null && !keepAudio) {
             onProblem(if (!speechAllowed()) "speech recognition is not allowed; allow it under Meta AI" else "this phone has no speech recognition for ${locale.toLanguageTag()}")
             return

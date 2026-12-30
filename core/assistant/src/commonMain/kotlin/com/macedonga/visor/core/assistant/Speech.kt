@@ -30,6 +30,7 @@ interface SpeechIn {
         onProblem: (String) -> Unit,
         onDone: () -> Unit = {},
         keepAudio: Boolean = false,
+        strictLocal: Boolean = false,
     ): Ears
 
     /** Fetches what recognising [locale] needs, ahead of the first question; asked once per language. */

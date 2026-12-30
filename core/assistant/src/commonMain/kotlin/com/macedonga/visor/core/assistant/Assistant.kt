@@ -129,6 +129,7 @@ class Assistant(
 
     @Volatile private var retiredMux: DataXConnection? = null
     private val retiredChannels: MutableSet<Int> = concurrentSet()
+    private val retiredInteractions: MutableSet<String> = concurrentSet()
 
     private val _phase = MutableStateFlow(AssistantPhase.WAITING)
     val phase: StateFlow<AssistantPhase> = _phase.asStateFlow()
@@ -269,6 +270,8 @@ class Assistant(
 
         override fun wantAudio(): Boolean = this@Assistant.wantAudio()
 
+        override val strictLocal: Boolean get() = link?.localAtStart == true || store.config.value.localOnly
+
         override val useLiveModel: Boolean
             get() = store.config.value.let { it.hasLiveModel && it.liveService?.let(store::allows) == true }
 
@@ -325,6 +328,8 @@ class Assistant(
         if (l.partnerSessions[micInteraction]?.let(l::ended) == true) return
         l.listening?.let { l.partnerSessions[it] }?.takeIf { it.id != micInteraction }?.let(l::end)
         val previous = ears
+        val epoch = l.route(micInteraction)
+        if (!l.routeCurrent(micInteraction)) return
         val microphoneGeneration = l.microphoneGeneration + 1
         l.microphoneGeneration = microphoneGeneration
         l.early.clear()
@@ -335,7 +340,7 @@ class Assistant(
         val ended = CompletableDeferred<Unit>().also { micEnded = it }
         val heard = CompletableDeferred<Unit>().also { l.recognitionDone = it }
         l.listening = micInteraction
-        fun stillCurrent() = currentMicrophone(link === l, l.microphoneGeneration, microphoneGeneration, l.listening, micInteraction)
+        fun stillCurrent() = routeMatches(epoch, store.config.value.routeEpoch) && currentMicrophone(link === l, l.microphoneGeneration, microphoneGeneration, l.listening, micInteraction)
         if (micInteraction.isEmpty() || !store.config.value.enabled) return
         say("Listening to the microphone for $micInteraction")
         // The question as the phone hears it, every utterance before the answer: the recogniser can split it, and its
@@ -369,6 +374,7 @@ class Assistant(
                         // After an answer: a follow-up, a sub-interaction of its own as the server opens one.
                         interaction in l.answered -> {
                             val sub = Uuid.random().toString()
+                            l.pinRoute(sub, epoch)
                             val audio = if (wantAudio()) turnEars.wav(startMs, endMs) else null
                             say("Heard ${text.length} characters myself: a follow-up, answered as $sub")
                             val start = netEvent(EV_START_OF_USER_SPEECH, ThriftWriter().str(1, sub).i64(2, startMs).done())
@@ -389,6 +395,7 @@ class Assistant(
                             }
                             if (!stillCurrent() || interaction in l.closed || interaction in l.lines) return@launch
                             val turn = l.claimFirst(interaction) ?: return@launch
+                            l.pinRoute(turn, epoch)
                             l.fresh.add(turn)
                             val question = asked().ifEmpty { text }
                             val audio = if (wantAudio()) turnEars.wav() else null
@@ -407,7 +414,8 @@ class Assistant(
                     l.heard.getOrPut(micInteraction) { CompletableDeferred() }.complete(asked())
                 }
             },
-            keepAudio = wantAudio(),
+            keepAudio = wantAudio() && !l.localAtStart,
+            strictLocal = l.localAtStart || store.config.value.localOnly,
         ).also {
             if (l.earsOf.size >= 4) l.earsOf.keys.firstOrNull { k -> k != micInteraction }?.let(l.earsOf::remove)
             l.earsOf[micInteraction] = it
@@ -428,6 +436,7 @@ class Assistant(
             val audio = turnEars.wav(minMs = UNCLAIMED_AUDIO_MS) ?: return@launch
             if (!stillCurrent() || !wantAudio()) return@launch
             val turn = l.claimFirst(interaction) ?: return@launch
+            l.pinRoute(turn, epoch)
             l.fresh.add(turn)
             val question = asked()
             l.words.remove(micInteraction)
@@ -574,6 +583,14 @@ class Assistant(
     /** svc15 state for one Bluetooth session. */
     private inner class Link(val mux: DataXConnection, val answers: Boolean = true) {
         val localAtStart = store.config.value.localOnly
+        val routes = ConcurrentHashMap<String, String>()
+        fun route(id: String): String = routes.getOrPut(id) {
+            if (retiredMux === mux && id in retiredInteractions) return@getOrPut ""
+            typedOf[id]?.let(diary::turn)?.routeEpoch
+                ?: sessionOf[id]?.let(routes::get) ?: store.config.value.routeEpoch
+        }
+        fun pinRoute(id: String, epoch: String) { if (id.isNotBlank()) routes.putIfAbsent(id, epoch) }
+        fun routeCurrent(id: String): Boolean = link === this && routeMatches(route(id), store.config.value.routeEpoch)
         // Whether the current turn is a session (SCI) one, which only plays streamed answers.
         @Volatile var sessionTurn = false
         // The interaction the microphone is open for, and each request's session when the two differ.
@@ -757,9 +774,15 @@ class Assistant(
         // Do not keep a remote Live microphone, recogniser or pending reply alive across the local-only boundary.
         // This leaves the glasses paired and their Bluetooth connection alone.
         scope.launch {
-            store.config.map { it.localOnly }.distinctUntilChanged().drop(1).collect {
+            store.config.map { it.routeEpoch }.distinctUntilChanged().drop(1).collect {
                 liveAi.end("assistant provider changed")
-                link?.asking?.stop()
+                link?.let { l ->
+                    l.asking?.stop()
+                    if (l.voiced.isNotEmpty()) l.cut.add(l.voiced)
+                    l.voiced = ""
+                    l.microphoneGeneration++
+                }
+                voiceNotes.routeChanged()
                 ears?.stop()
                 ears = null
                 awaitingReply = null
@@ -791,10 +814,9 @@ class Assistant(
             onPhone.state.collect { all ->
                 val here = all.filterValues { it == ModelState.Ready }.keys
                 val c = store.config.value
-                // One just downloaded is for answering without internet.
-                val gone = c.onPhone.isNotEmpty() && all[c.onPhone].let { it == null || it == ModelState.Absent || it == ModelState.Broken }
-                if (c.onPhone !in here && (here.isNotEmpty() || gone)) {
-                    store.update { it.copy(onPhone = here.firstOrNull().orEmpty(), withoutInternet = here.isNotEmpty()) }
+                // A download can make a first choice available; never silently replace a chosen model or enable fallback.
+                if (c.onPhone.isEmpty() && here.isNotEmpty()) {
+                    store.update { if (it.onPhone.isEmpty()) it.copy(onPhone = here.first()) else it }
                 }
             }
         }
@@ -973,9 +995,11 @@ class Assistant(
         old?.let { k ->
             if (retiredMux !== k.mux) {
                 retiredChannels.clear()
+                retiredInteractions.clear()
                 retiredMux = k.mux
             }
             listOfNotNull(k.m0, k.s0).forEach { retiredChannels.add(it and 0x7FFF) }
+            retiredInteractions.addAll(k.routes.keys)
             k.voiced = ""
             k.asking?.stop()
             k.partnerSessions.values.forEach(k::end)
@@ -1141,7 +1165,9 @@ class Assistant(
                 if (liveAi.active) liveAi.onMicHeader(hex(payload)) else listen(l, interaction)
             }
             // The microphone: Live AI's, or one turn's, which the server may have to recognise itself.
-            MT_STREAM_AUDIO, 0 -> if (liveAi.active) liveAi.onMic(payload) else ears?.hear(payload)
+            MT_STREAM_AUDIO, 0 -> if (liveAi.active) {
+                val id = liveAi.sessionId.ifEmpty { liveAi.interaction }; if (l.routeCurrent(id)) liveAi.onMic(payload)
+            } else if (l.listening?.let(l::routeCurrent) == true) ears?.hear(payload)
             MT_STREAM_END -> {
                 _hears.value = false
                 _microphone.value = null
@@ -1214,6 +1240,7 @@ class Assistant(
                 val id = fields[1].asText()
                 // Mode 2 is LIVE_AI: no speech confirmation, the session is the server's to serve.
                 if (fields[2] == MODE_LIVE_AI) {
+                    if (!l.routeCurrent(id)) return
                     l.partnerSessions.values.forEach(l::end)
                     l.currentPartner = null
                     liveAi.onModeLiveAi(id, fields)
@@ -1299,6 +1326,10 @@ class Assistant(
             },
         )
         if (live) {
+            val id = fields[1].asText()
+            if (!l.routeCurrent(id)) return
+            liveAi.sessionId.takeIf { it.isNotBlank() }?.let { l.pinRoute(it, l.route(id)) }
+            if (liveAi.sessionId.isNotBlank() && !l.routeCurrent(liveAi.sessionId)) return
             l.currentPartner?.let(l::end)
             l.currentPartner = null
             voiceNotes.makeWay()
@@ -1308,6 +1339,7 @@ class Assistant(
         // Use case 7 opens a session ("SCI", English): there the glasses never speak text from the phone.
         l.sessionTurn = fields[5] == SESSION_USE_CASE
         val id = fields[1].asText()
+        if (id.isNotBlank() && !l.routeCurrent(id)) return
         // A press or "Hey Meta" stops the answer still playing, before the new question is heard. Not a start of the
         // glasses' own, such as a notification read out (use case 10), nor another of the answer's own session.
         val asks = l.sessionTurn || (fields[5] ?: PLAIN_USE_CASE) == PLAIN_USE_CASE
@@ -1321,6 +1353,7 @@ class Assistant(
         val firstTurn = fields[18].asStruct()[40].asText()
         if (l.sessionTurn && id.isNotEmpty() && firstTurn.isNotBlank() && firstTurn != id) {
             l.firstTurns[id] = firstTurn
+            l.pinRoute(firstTurn, l.route(id))
             l.rememberKillswitch(firstTurn, namedKillswitch(fields))
         }
         // On a voice's session turns the glasses never speak the phone's text, so the phone speaks; a plain turn undoes it.
@@ -1409,11 +1442,12 @@ class Assistant(
             if (!l.verified(partner) || interaction !in l.partnerTurns) return
         }
         val words = f[2].asStruct()[3].asText().trim()
+        if (!l.routeCurrent(interaction)) return
         if (interaction in l.claimed || words.isEmpty() || isWakeWordOnly(words)) return
         say("The glasses did a question of ${words.length} characters themselves")
         val turn = claimTyped(l, interaction, words)
         if (turn != null) return update(turn) { it.copy(problem = ON_GLASSES) }
-        record(TurnRecord(interaction, currentTimeMillis(), words, problem = ON_GLASSES))
+        record(TurnRecord(interaction, currentTimeMillis(), words, problem = ON_GLASSES, localOnly = l.localAtStart, routeEpoch = l.route(interaction)))
     }
 
     /** The app's turn when [interaction] is the question typed there, now claimed; null once the app answered it. */
@@ -1426,6 +1460,7 @@ class Assistant(
             if (!t.asked.complete(Unit)) return null
         }
         l.typedOf[interaction] = id
+        diary.turn(id)?.let { l.pinRoute(interaction, it.routeEpoch) }
         return id
     }
 
@@ -1436,7 +1471,7 @@ class Assistant(
         val f = runCatching { Thrift.loads(body) }.getOrNull() ?: return say("An unreadable transcription request, ${body.size} bytes ${hex(body)}")
         val interaction = f[1].asText()
         val words = f[2].asText().trim()
-        if (interaction.isEmpty() || words.isEmpty() || !l.claimed.add(interaction)) return
+        if (interaction.isEmpty() || !l.routeCurrent(interaction) || words.isEmpty() || !l.claimed.add(interaction)) return
         val turn = claimTyped(l, interaction, words)
         if (turn == null) l.fresh.add(interaction)
         l.written.add(interaction)
@@ -1510,6 +1545,9 @@ class Assistant(
         if (l.m0 == null || l.s0 == null) return say("A question came before the assistant channels were up; dropped")
         val m = runCatching { Thrift.loads(body) }.getOrNull() ?: return say("An unreadable question, ${body.size} bytes ${hex(body)}")
         val interaction = l.partnerInteraction(m[1].asText())
+        val inherited = l.sessionOf[interaction] ?: l.listening?.takeIf { l.sessionTurn || micEnded?.isCompleted == false || !l.routeCurrent(it) }
+        if (inherited != null) l.pinRoute(interaction, l.route(inherited))
+        if (!l.routeCurrent(interaction)) return
         val partner = l.partnerSession(interaction) ?: l.currentPartner
         if (partner != null) {
             if (l.foreign || l.ended(partner) || interaction in l.closed || interaction !in l.partnerTurns) return
@@ -1699,7 +1737,7 @@ class Assistant(
     private fun dispatch(
         l: Link, interaction: String, transcript: String, intent: String, slots: Any?, visual: Visual, body: ByteArray, glasses: GlassesToolbox?, currentMic: (() -> Boolean)? = null,
     ) {
-        fun current() = link === l && currentMic?.invoke() != false
+        fun current() = l.routeCurrent(interaction) && currentMic?.invoke() != false
         if (!current()) return
         // Installed apps and dictated-message shortcuts can send the transcript outside Visor.
         if (l.localAtStart || store.config.value.localOnly) {
@@ -1739,7 +1777,7 @@ class Assistant(
         l: Link, interaction: String, question: String, visual: Visual, glasses: GlassesToolbox? = null, audio: ByteArray? = null,
         said: String = question, intent: String = "", currentMic: (() -> Boolean)? = null,
     ) {
-        fun current() = link === l && currentMic?.invoke() != false
+        fun current() = l.routeCurrent(interaction) && currentMic?.invoke() != false
         if (!current()) return
         val local = l.localAtStart || store.config.value.localOnly
         val claim = if (local || said.isEmpty() || interaction in l.partnerTurns) null else apps.claim(said)
@@ -1750,9 +1788,9 @@ class Assistant(
 
     /** [claim]'s app answers the question, in the glasses' voice; when it does not in time, the wearer hears so. */
     private suspend fun appAnswer(l: Link, interaction: String, transcript: String, intent: String, claim: AppClaim) {
-        if (!awaitPartnerWake(l, interaction)) return
+        if (!awaitPartnerWake(l, interaction) || !l.routeCurrent(interaction) || l.localAtStart || store.config.value.localOnly) return
         val started = currentTimeMillis()
-        record(TurnRecord(interaction, started, transcript))
+        record(TurnRecord(interaction, started, transcript, routeEpoch = l.route(interaction), contextScope = "external"))
         say("${claim.app} answers $interaction")
         l.voiced = interaction
         stopAnswer(l, interaction, now = false)
@@ -1760,6 +1798,7 @@ class Assistant(
         val waiting = scope.launch { holdOn(l, interaction) }
         val budget = (processingTimeoutS() ?: FACTORY_PROCESSING_S) * 1000 - DELIVERY_MS
         val reply = try {
+            if (!l.routeCurrent(interaction) || store.config.value.localOnly) { waiting.cancel(); return }
             apps.answer(claim, interaction, transcript, intent, budget)
         } catch (e: CancellationException) {
             throw e
@@ -1933,11 +1972,11 @@ class Assistant(
 
     /** Speak, as this interaction's answer, a sentence the model writes from [what] in the glasses' language. */
     private suspend fun speakTurn(l: Link, interaction: String, transcript: String, what: String) {
-        if (!awaitPartnerWake(l, interaction)) return update(interaction) { it.copy(problem = "the glasses closed this question") }
+        if (!awaitPartnerWake(l, interaction) || !l.routeCurrent(interaction)) return update(interaction) { it.copy(problem = "the glasses closed this question") }
         l.voiced = interaction
         setPhase(l, AssistantPhase.THINKING)
         try {
-            val text = brain.phrase(what, spoken(l))
+            val text = brain.phrase(what, spoken(l), expectedRouteEpoch = l.route(interaction))
             val late = interaction in l.closed || l.voiced != interaction
             update(interaction) { it.copy(answer = text, problem = if (late) ANSWER_TOO_LATE else it.problem) }
             if (late) say("The turn was over before the answer was ready; not sending it") else deliver(l, interaction, transcript, text)
@@ -1957,13 +1996,15 @@ class Assistant(
         audio: ByteArray? = null, fallbackTranscript: String = "", currentMic: (() -> Boolean)? = null,
     ) {
         if (!awaitPartnerWake(l, interaction) || currentMic?.invoke() == false) return
+        val epoch = diary.turn(turn)?.routeEpoch ?: l.route(interaction)
+        if (!routeMatches(epoch, store.config.value.routeEpoch) || !l.routeCurrent(interaction)) return
         val words = transcript.ifEmpty { fallbackTranscript }
         // One typed in the app or on the Display is a question like any other.
         if (link !== l) return
         if (turn == interaction && interaction !in l.written &&
             (saysNeverMind(withoutWakeWord(words)) || stopsReply(l, words))) return giveUp(l, interaction, words)
         val started = currentTimeMillis()
-        if (turn == interaction) record(TurnRecord(interaction, started, transcript, localOnly = l.localAtStart))
+        if (turn == interaction) record(TurnRecord(interaction, started, transcript, localOnly = l.localAtStart, routeEpoch = epoch))
         if (audio != null) keepAudio(turn, audio)
         if (interaction in l.partnerTurns) {
             try {
@@ -2032,6 +2073,8 @@ class Assistant(
         val byPhrase = store.config.value.phraseConfig != null &&
             (l.byPhrase.containsKey(interaction) || customStart?.containsMatchIn(transcript.trim()) == true)
         if (byPhrase && !l.byPhrase.containsKey(interaction)) say("The question starts with \"$customWakePhrase\": it goes to ${store.config.value.phraseBaseUrl}")
+        if (!routeMatches(epoch, store.config.value.routeEpoch)) { asking.stop(); return }
+        if (byPhrase) update(turn) { it.copy(contextScope = "phrase") }
         val waiting = scope.launch { holdOn(l, interaction) }
         val mayBeQuiet = !l.sessionTurn || partner
         val aloud = aloud(l, interaction, transcript, fallbackTranscript.takeIf { audio != null }.orEmpty(), started) {
@@ -2044,7 +2087,7 @@ class Assistant(
             asking.run {
                 within(left, aloud) {
                     brain.answer(withoutCustomWake(transcript), spoken(l), pastOf(turn, image == null), image, note, glasses = glasses,
-                        onlyOnPhone = l.localAtStart || diary.turn(turn)?.localOnly == true, onLocalSelection = { update(turn) { it.copy(localOnly = true) } },
+                        onlyOnPhone = l.localAtStart || diary.turn(turn)?.localOnly == true, expectedRouteEpoch = epoch, onLocalSelection = { update(turn) { it.copy(localOnly = true) } },
                         canEnd = interaction !in l.partnerTurns, capturePhoto = capturePhoto, cameraAction = cameraForTurn,
                         audio = audio, fallbackQuestion = fallbackTranscript, byPhrase = byPhrase, did = did,
                         quiet = mayBeQuiet && store.config.value.quietAfterActions, conversation = diary.turn(turn)?.conversation, budgetMs = left, say = aloud?.let { it::say })
@@ -2173,8 +2216,11 @@ class Assistant(
     private suspend fun liveAnswer(l: Link, sub: String, question: String, audio: ByteArray? = null) {
         val started = currentTimeMillis()
         val session = liveAi.sessionId.ifEmpty { liveAi.interaction }
+        val epoch = l.route(session)
+        if (!routeMatches(epoch, store.config.value.routeEpoch)) return
+        l.pinRoute(sub, epoch)
         val initialQuestion = if (audio != null) "" else question
-        record(TurnRecord(sub, started, initialQuestion, localOnly = l.localAtStart, source = TurnSource.LIVE_AI, session = session, conversation = "live-$session"))
+        record(TurnRecord(sub, started, initialQuestion, localOnly = l.localAtStart, source = TurnSource.LIVE_AI, session = session, conversation = "live-$session", routeEpoch = epoch, contextScope = "live"))
         if (audio != null) keepAudio(sub, audio)
         val image = if (liveAi.voiceOnly) null else runCatching { liveFrame() }.getOrNull()?.let { modelJpeg(it) }
         if (image != null) keepPhoto(sub, image)
@@ -2182,7 +2228,7 @@ class Assistant(
         val did = Deeds()
         val aloud = aloud(l, sub, initialQuestion, question.takeIf { audio != null }.orEmpty(), started, live = true)
         val reply = try {
-            brain.answer(initialQuestion, spoken(l), pastOf(sub, image == null), image, liveAiNote(), glasses = liveToolbox(), audio = audio, fallbackQuestion = question, did = did, onlyOnPhone = l.localAtStart || diary.turn(sub)?.localOnly == true, onLocalSelection = { update(sub) { it.copy(localOnly = true) } },
+            brain.answer(initialQuestion, spoken(l), pastOf(sub, image == null), image, liveAiNote(), glasses = liveToolbox(), audio = audio, fallbackQuestion = question, did = did, onlyOnPhone = l.localAtStart || diary.turn(sub)?.localOnly == true, expectedRouteEpoch = epoch, onLocalSelection = { update(sub) { it.copy(localOnly = true) } },
                 say = aloud?.let { it::say })
         } catch (error: Exception) {
             if (!currentCoroutineContext().isActive) {
@@ -2234,6 +2280,7 @@ class Assistant(
      */
     private suspend fun startLiveModelSession(locale: Locale, onFailed: () -> Unit): LiveSession? {
         val base = store.config.value
+        if (base.localOnly) return null
         val onDemandCamera = liveAi.voiceOnly && base.vision && base.liveVoiceOnlyLook && base.liveProvider != Provider.GROK
         val c = if (liveAi.voiceOnly) base.copy(vision = false) else base
         return try {
@@ -2255,7 +2302,7 @@ class Assistant(
         onDemandCamera: Boolean,
     ): LiveSession? {
         val provider = c.liveProvider ?: return null
-        if (!c.hasLiveModel || c.liveService?.let(store::allows) != true) return null
+        if (store.config.value.localOnly || !routeMatches(c.routeEpoch, store.config.value.routeEpoch) || !c.hasLiveModel || c.liveService?.let(store::allows) != true) return null
         val protocol = liveProtocolFor(provider, c.effectiveLiveModel)
         val frameGrabber: suspend () -> ByteArray? = { runCatching { liveFrame() }.getOrNull()?.let(modelJpeg) }
         val hasCamera = c.vision && provider != Provider.GROK
@@ -2275,6 +2322,7 @@ class Assistant(
             else -> liveAiNote()
         }
         val toolset = brain.liveTools(locale, note, glasses = liveToolbox(), hasCamera = hasCamera, capturePhoto = capturePhoto)
+        if (store.config.value.localOnly || !routeMatches(c.routeEpoch, store.config.value.routeEpoch)) return null
         val session = LiveModelSession(scope, c, locale, toolset, LiveAudioPlayout(), frameGrabber, onSessionFailed = { onFailed() })
         // Nothing holds a session whose start failed or was cancelled, so it must close here or Gemini keeps resuming it.
         try {
@@ -2335,6 +2383,7 @@ class Assistant(
         private val openedTurns: MutableSet<String> = concurrentSet()
         // Known no longer when the end of the session cuts off a tool.
         private val session = liveAi.sessionId.ifEmpty { liveAi.interaction }
+        private val epoch = store.config.value.routeEpoch
 
         override val isSpeaking: Boolean
             get() = synchronized(lock) { bursts.isNotEmpty() }
@@ -2350,6 +2399,7 @@ class Assistant(
             remembered: List<String>,
             actions: List<ToolAction>,
         ) {
+            if (!routeMatches(epoch, store.config.value.routeEpoch)) return
             val existing = diary.turn(turnId)
             if (existing == null) {
                 record(
@@ -2362,6 +2412,7 @@ class Assistant(
                         source = TurnSource.LIVE_AI,
                         session = session,
                         conversation = "live-$session",
+                        routeEpoch = epoch, contextScope = "live",
                         remembered = remembered,
                         actions = actions,
                     ),
@@ -2688,6 +2739,7 @@ class Assistant(
         l: Link, interaction: String, transcript: String, text: String, listen: Boolean = true, live: Boolean = false,
         heardAudio: Boolean = false, asked: Long? = null,
     ): Long {
+        if (!l.routeCurrent(interaction)) return 0
         // A typed or handwritten question has no stream id for the phone's voice. The glasses' own voice speaks only their language.
         val written = l.typedOf.containsKey(interaction) || interaction in l.written
         val c = store.config.value
@@ -2834,7 +2886,7 @@ class Assistant(
         val voicing = launch {
             try {
                 val origin = diary.turn(l.typedOf[interaction] ?: interaction)
-                voicePieces(voice, pieces, locale, voiced, l.localAtStart || origin?.localOnly == true || origin?.offline == true)
+                voicePieces(voice, pieces, locale, voiced, l.localAtStart || origin?.localOnly == true || origin?.offline == true, origin?.routeEpoch ?: l.route(interaction))
                 voiced.close()
             } catch (e: Exception) {
                 voiced.close(e)
@@ -2842,7 +2894,7 @@ class Assistant(
             }
         }
         try {
-            val first = firstOf(voiced) { maySpeakReply(link === l, l.voiced, interaction, interaction in l.cut) }
+            val first = firstOf(voiced) { maySpeakReply(l.routeCurrent(interaction), l.voiced, interaction, interaction in l.cut) }
             if (first == null) {
                 say(if (interaction in l.cut) "The glasses closed this turn before the answer could play; not sending it" else "A new question came before the answer could play; not sending it")
                 return@coroutineScope Spoken(0, if (interaction in l.cut) ANSWER_TOO_LATE else "")
@@ -2873,12 +2925,14 @@ class Assistant(
     }
 
     /** Each of [pieces] as audio, to [out]: in the cloud voice when chosen, and once that fails in the phone's, never silence. */
-    private suspend fun voicePieces(voice: SpeechOut, pieces: Flow<String>, locale: Locale, out: SendChannel<List<OpusPacket>>, privateOrigin: Boolean) {
+    private suspend fun voicePieces(voice: SpeechOut, pieces: Flow<String>, locale: Locale, out: SendChannel<List<OpusPacket>>, privateOrigin: Boolean, expectedRouteEpoch: String) {
         val c = store.config.value
+        check(routeMatches(expectedRouteEpoch, c.routeEpoch)) { "Assistant destination changed" }
         val realtime = isRealtimeSpeech(c)
         var cloud = mayUseCloudVoice(c.localOnly || privateOrigin, c.tts == TtsPath.CLOUD)
         var wait = CLOUD_SPEECH_WAIT_MS
         pieces.collect { piece ->
+            check(routeMatches(expectedRouteEpoch, store.config.value.routeEpoch)) { "Assistant destination changed" }
             val text = piece.trim()
             val said = when {
                 !cloud || store.config.value.localOnly -> Said.NONE
@@ -2980,14 +3034,14 @@ class Assistant(
         val answer = netEvent(EV_VOICE_ACTION_RESPONSE, varm(interaction, transcript, text, onGlasses = true, voiceId = voiceId, card = card != null))
         val complete = voiceComplete(interaction, text, listen, card)
         // Without simplified forwarding the VARM is acted on as it lands, so the text must be there before it.
-        if (link !== l || (interaction in l.cut && text.isNotEmpty())) return
+        if (!l.routeCurrent(interaction) || (interaction in l.cut && text.isNotEmpty())) return
         val events = when {
             partner -> listOf(answer)
             l.simplified -> listOf(answer, complete)
             else -> listOf(complete, answer)
         }
         for (event in events) {
-            if (link !== l || l.voiced != interaction) return
+            if (!l.routeCurrent(interaction) || l.voiced != interaction) return
             sendNetEvent(l, m0, event)
             delay(20)
         }
@@ -3004,7 +3058,7 @@ class Assistant(
         l: Link, interaction: String, transcript: String, words: Words, first: List<OpusPacket>, voiced: ReceiveChannel<List<OpusPacket>>,
         complete: Boolean, card: String?, asked: Long?,
     ): Long = l.playing.withLock {
-        if (!maySpeakReply(link === l, l.voiced, interaction, interaction in l.cut)) return@withLock 0L
+        if (!maySpeakReply(l.routeCurrent(interaction), l.voiced, interaction, interaction in l.cut)) return@withLock 0L
         val mux = l.mux
         val m0 = checkNotNull(l.m0)
         check(interaction !in l.partnerTurns || (link === l && l.partnerCanAnswer(interaction))) { "The glasses closed this 3p turn before playback" }
@@ -3017,7 +3071,7 @@ class Assistant(
         val ms = try {
             play(l, interaction, first, voiced, mono, goes = {
                 check(interaction !in l.partnerTurns || (link === l && l.partnerCanAnswer(interaction))) { "The glasses closed this 3p turn during playback" }
-                maySpeakReply(link === l, l.voiced, interaction, interaction in l.cut)
+                maySpeakReply(l.routeCurrent(interaction), l.voiced, interaction, interaction in l.cut)
             }) {
                 if (l.simplified && !answerBeforeAudio) sendNetEvent(l, m0, answer())
                 if (asked != null) say("First sound ${currentTimeMillis() - asked} ms after the question${if (words.whole) "" else ", the model still writing"}")
@@ -3029,7 +3083,7 @@ class Assistant(
             throw cancel
         }
         val text = words.text
-        if (!maySpeakReply(link === l, l.voiced, interaction, interaction in l.cut)) {
+        if (!maySpeakReply(l.routeCurrent(interaction), l.voiced, interaction, interaction in l.cut)) {
             // End the audio clock as well as s0, without completing the superseded turn.
             if (link === l) runCatching { mux.send(m0, ttsEnd(interaction, mono), messageType = MT_NET_EVENT) }
             say((if (l.voiced != interaction) "A new question stopped this answer" else "The glasses closed this turn; the answer stopped with it") + ", ${text.length} characters")
@@ -3256,7 +3310,8 @@ class Assistant(
      */
     fun askFromPhone(question: String, conversation: String? = null): String {
         val id = Uuid.random().toString()
-        record(TurnRecord(id, currentTimeMillis(), question.trim(), source = TurnSource.PHONE, conversation = conversation.orEmpty()))
+        val selected = store.config.value
+        record(TurnRecord(id, currentTimeMillis(), question.trim(), source = TurnSource.PHONE, conversation = conversation.orEmpty(), localOnly = selected.localOnly, routeEpoch = selected.routeEpoch))
         scope.launch { answerHere(id) }
         return id
     }
@@ -3267,7 +3322,8 @@ class Assistant(
         val l = link
         if (plain(text).isEmpty() || !display() || l == null || l.m0 == null || l.s0 == null || typed != null) return null
         val id = Uuid.random().toString()
-        record(TurnRecord(id, currentTimeMillis(), text, source = TurnSource.PHONE, conversation = conversation.orEmpty()))
+        val selected = store.config.value
+        record(TurnRecord(id, currentTimeMillis(), text, source = TurnSource.PHONE, conversation = conversation.orEmpty(), localOnly = selected.localOnly, routeEpoch = selected.routeEpoch))
         val t = Typed(id, text)
         typed = t
         connection.submit { if (!t.asked.isCompleted) it.sendOnService(SVC_STATUS, SnApp.MT_SNINTENT, textQueryIntent(text)) }
@@ -3291,6 +3347,9 @@ class Assistant(
     fun askAgain(id: String) {
         val turn = diary.turn(id) ?: return
         if (turn.from.isNotEmpty()) return
+        if (!routeMatches(turn.routeEpoch, store.config.value.routeEpoch)) {
+            update(id) { it.copy(problem = "Assistant destination changed; start a new question") }; return
+        }
         if ((turn.localOnly || turn.offline) && !store.config.value.localOnly) {
             update(id) { it.copy(problem = "Select On this phone to retry this private turn") }
             return
@@ -3315,7 +3374,7 @@ class Assistant(
                 brain.answer(
                     turn.question, if (phone) phoneLocale() else locale, pastOf(id, image == null), image,
                     if (turn.source == TurnSource.LIVE_AI) liveAiNote() else "", if (phone) Audience.PHONE else Audience.GLASSES,
-                    audio = audio, did = did, budgetMs = PHONE_BUDGET_MS, onlyOnPhone = turn.localOnly || turn.offline, onLocalSelection = { update(id) { it.copy(localOnly = true) } },
+                    audio = audio, did = did, budgetMs = PHONE_BUDGET_MS, onlyOnPhone = turn.localOnly || turn.offline, expectedRouteEpoch = turn.routeEpoch, onLocalSelection = { update(id) { it.copy(localOnly = true) } },
                 )
             }
             diary.update(id) { it.copy(answer = reply.text, problem = "", remembered = reply.remembered, actions = reply.actions, offline = reply.offline, modelMs = currentTimeMillis() - started) }
@@ -3334,7 +3393,8 @@ class Assistant(
 
     /** [date]'s lines, written again if the day has exchanges they do not cover yet and its last conversation has closed. */
     fun writeLines(date: LocalDate) {
-        val turns = diary.summaryTurns(date)
+        val epoch = store.config.value.routeEpoch
+        val turns = diary.summaryTurns(date, epoch)
         if (turns.isEmpty()) return
         val lastAt = turns.maxOf { it.at }
         val written = diary.lines.value[date]
@@ -3353,7 +3413,7 @@ class Assistant(
                     }
                     if (t.from.isNotEmpty()) "${t.from} wrote by itself: ${t.answer}" else "Q$how: ${t.question.ifBlank { "(spoken audio)" }}\nA: ${t.answer}"
                 }
-                diary.setLines(date, brain.dayLines(text, phoneLocale()))
+                diary.setLines(date, brain.dayLines(text, phoneLocale(), expectedRouteEpoch = epoch))
                 linesFailed.remove(date)
             } catch (error: Exception) {
                 linesFailed[date] = lastAt
@@ -3388,7 +3448,8 @@ class Assistant(
 
     /** Into the diary, in the open conversation unless it names its own. */
     private fun record(input: TurnRecord) {
-        val turn = if (store.config.value.localOnly) input.copy(localOnly = true) else input
+        val current = store.config.value
+        val turn = input.copy(localOnly = input.localOnly || current.localOnly, routeEpoch = input.routeEpoch.ifBlank { current.routeEpoch }, contextScope = if (input.source == TurnSource.LIVE_AI) "live" else if (input.from.isNotBlank()) "external" else input.contextScope)
         if (turn.conversation.isNotEmpty()) return diary.record(turn)
         // A follow-up continues the open conversation; a new "Hey Meta" only if it comes right after the last turn.
         val window = if (link?.fresh?.contains(turn.interactionId) == true) minOf(windowMs(), FRESH_WINDOW_MS) else windowMs()

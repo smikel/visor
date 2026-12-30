@@ -86,6 +86,9 @@ class VoiceNotes internal constructor(
         scope.launch { write(id, again = true) }
     }
 
+    /** Finish old-destination recording without routing its audio to the new provider. */
+    internal fun routeChanged() { makeWay(); finish("assistant destination changed") }
+
     /** The glasses' microphone is about to be heard: it goes before a kept recording, as the phone may run one recogniser only. */
     internal fun makeWay() {
         val ears = rehearing ?: return
@@ -140,7 +143,8 @@ class VoiceNotes internal constructor(
             return false
         }
         if (kept == null) {
-            diary.record(TurnRecord(id, currentTimeMillis(), "", audio = path, conversation = id, localOnly = store.config.value.localOnly, note = VoiceNote(state = NoteState.RECORDING)))
+            val selected = store.config.value
+            diary.record(TurnRecord(id, currentTimeMillis(), "", audio = path, conversation = id, localOnly = selected.localOnly, routeEpoch = selected.routeEpoch, note = VoiceNote(state = NoteState.RECORDING)))
         } else {
             noted(id) { it.copy(state = NoteState.RECORDING) }
         }
@@ -226,8 +230,11 @@ class VoiceNotes internal constructor(
 
     private fun listen(t: Take, language: Locale) {
         makeWay()
+        val origin = diary.turn(t.id) ?: return
+        if (!routeMatches(origin.routeEpoch, store.config.value.routeEpoch)) return
         t.ears = speech?.ears(
             language,
+            strictLocal = origin.localOnly || store.config.value.localOnly,
             onUtterance = { text, _, _ -> noted(t.id) { it.copy(words = "${it.words} $text".trim()) } },
             onProblem = { say("Voice note: $it") },
             onDone = {
@@ -271,15 +278,15 @@ class VoiceNotes internal constructor(
         val file = File(turn.audio)
         diary.update(id) { it.copy(problem = "", note = it.note?.copy(state = NoteState.WRITING, lengthMs = lengthOf(file))) }
         var words = note.words
-        if (!turn.localOnly && (rehear || words.isBlank())) {
-            if (modelHears()) attempt("heard by the model") { hearByModel(file) }?.let { if (it.isNotBlank()) words = it }
-            if (words.isBlank() && again) attempt("heard again") { hearByPhone(file) }?.let { words = it }
+        if (routeMatches(turn.routeEpoch, store.config.value.routeEpoch) && !turn.localOnly && (rehear || words.isBlank())) {
+            if (modelHears()) attempt("heard by the model") { hearByModel(file, turn.routeEpoch) }?.let { if (it.isNotBlank()) words = it }
+            if (words.isBlank() && again) attempt("heard again") { hearByPhone(file, turn.routeEpoch) }?.let { words = it }
         }
         var problem = ""
         val config = store.config.value
-        val lines = if (words.isBlank() || !config.hasModel || !store.allows(config.service)) null
+        val lines = if (!routeMatches(turn.routeEpoch, config.routeEpoch) || words.isBlank() || !config.hasModel || !store.allows(config.service)) null
         else attempt("summed up", onFailure = { problem = it }) {
-            checkNotNull(withTimeoutOrNull(SUMMARY_MS) { brain.noteLines(words, onlyOnPhone = turn.localOnly) }) { "no answer in ${SUMMARY_MS / 1000} s" }
+            checkNotNull(withTimeoutOrNull(SUMMARY_MS) { brain.noteLines(words, onlyOnPhone = turn.localOnly, expectedRouteEpoch = turn.routeEpoch) }) { "no answer in ${SUMMARY_MS / 1000} s" }
         }
         if (take?.id == id) return
         diary.update(id) {
@@ -306,20 +313,21 @@ class VoiceNotes internal constructor(
         it.audioInput && it.hasModel && it.provider.audio && it.provider != Provider.MUSE && !store.cannotHear(it) && store.allows(it.service)
     }
 
-    private suspend fun hearByModel(file: File): String {
+    private suspend fun hearByModel(file: File, epoch: String): String {
         val words = ArrayList<String>()
         var at = 0L
         while (true) {
             val pcm = pcmAt(file, at, PIECE_BYTES)
             if (pcm.isEmpty()) break
-            words += brain.transcribe(wav16k(bytesToPcm(pcm)), locale())
+            words += brain.transcribe(wav16k(bytesToPcm(pcm)), locale(), expectedRouteEpoch = epoch)
             at += pcm.size
         }
         return words.filter { it.isNotBlank() }.joinToString(" ")
     }
 
     /** The recording to the phone's recogniser, no faster than it was spoken: a live microphone is all it is made for. */
-    private suspend fun hearByPhone(file: File): String {
+    private suspend fun hearByPhone(file: File, epoch: String): String {
+        check(routeMatches(epoch, store.config.value.routeEpoch)) { "Assistant destination changed" }
         val words = concurrentList<String>()
         val done = CompletableDeferred<Unit>()
         var started = false
@@ -338,7 +346,7 @@ class VoiceNotes internal constructor(
             ears.start()
             started = true
             var at = 0L
-            while (!done.isCompleted) {
+            while (!done.isCompleted && routeMatches(epoch, store.config.value.routeEpoch)) {
                 val pcm = pcmAt(file, at, CustomWakeWord.BYTES_PER_MS * STEP_MS)
                 if (pcm.isEmpty()) break
                 ears.hearPcm(bytesToPcm(pcm))

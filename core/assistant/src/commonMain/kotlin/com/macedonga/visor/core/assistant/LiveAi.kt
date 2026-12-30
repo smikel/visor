@@ -35,6 +35,9 @@ internal interface LiveAiHost {
     /** True when Live AI is configured to connect to a live audio-to-audio model. */
     val useLiveModel: Boolean
 
+    /** Explicit local provider never requests a network-capable recogniser. */
+    val strictLocal: Boolean
+
     /** Opens and shakes hands with the configured live audio model, or throws / returns null if unavailable. */
     suspend fun openLiveSession(locale: Locale, onFailed: () -> Unit): LiveSession?
 
@@ -93,6 +96,7 @@ internal class LiveAi(
         private set
 
     private var ears: Ears? = null
+    private var strictLocalAtStart = false
     private var micDecoder: MicOpusDecoder? = null
     @Volatile private var liveSession: LiveSession? = null
     private var liveStartJob: Job? = null
@@ -141,6 +145,7 @@ internal class LiveAi(
         host.note("Live AI: start interaction $id, use case ${fields[5]}, method ${fields[3]} (${deep(fields)})")
         if (id.isEmpty()) return
         interaction = id
+        strictLocalAtStart = host.strictLocal
         heardAudio = false
         synchronized(askLock) { told = false }
         deafUntil = 0
@@ -219,7 +224,7 @@ internal class LiveAi(
         samples.isNotEmpty() && samples.sumOf { it.toLong() * it } / samples.size > SPEECH_LEVEL.toLong() * SPEECH_LEVEL
 
     private fun startEars(locale: Locale): Ears? =
-        speech?.ears(locale, onUtterance = ::heard, onProblem = { host.note("Live AI: $it") }, keepAudio = host.wantAudio())?.also {
+        speech?.ears(locale, onUtterance = ::heard, onProblem = { host.note("Live AI: $it") }, keepAudio = host.wantAudio() && !strictLocalAtStart, strictLocal = strictLocalAtStart || host.strictLocal)?.also {
             ears = it
             it.start()
             tellReady()

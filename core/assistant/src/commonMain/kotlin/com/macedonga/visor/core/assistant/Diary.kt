@@ -52,6 +52,9 @@ data class TurnRecord(
     val offline: Boolean = false,
     // Captured at input, before any asynchronous model/voice work. A private turn may be displayed but never exported as model context.
     val localOnly: Boolean = false,
+    // Opaque identity of the selected destination at capture; missing legacy provenance is not shareable.
+    val routeEpoch: String = "",
+    val contextScope: String = "main",
 )
 
 /** A voice note's words as they were recognised, and how long its recording is. */
@@ -111,7 +114,7 @@ class Diary(private val dir: File, legacyTurns: File, legacyPhotos: File) {
 
     fun record(turn: TurnRecord) {
         change { list -> (list.filterNot { it.interactionId == turn.interactionId } +
-            if (list.any { it.interactionId == turn.interactionId && it.localOnly }) turn.copy(localOnly = true) else turn).sortedBy { it.at } }
+            list.firstOrNull { it.interactionId == turn.interactionId }?.let { prior -> turn.copy(localOnly = prior.localOnly || turn.localOnly, routeEpoch = prior.routeEpoch) } ?: turn).sortedBy { it.at } }
         touch(turn.date)
     }
 
@@ -211,13 +214,13 @@ class Diary(private val dir: File, legacyTurns: File, legacyPhotos: File) {
 
     /** History for a model, unlike UI history. A local turn can only be included for a current turn pinned to the phone. */
     internal fun modelPast(current: TurnRecord): List<TurnRecord> =
-        past(current.conversation, before = current.interactionId).filter { current.localOnly || it.shareableContext }
+        past(current.conversation, before = current.interactionId).filter { it.routeEpoch == current.routeEpoch && it.contextScope == current.contextScope && current.routeEpoch.isNotBlank() && (current.localOnly || it.shareableContext) }
 
-    internal fun modelConversations(except: String): List<List<TurnRecord>> =
-        conversations(except).map { turns -> turns.filter { it.shareableContext } }.filter { it.isNotEmpty() }
+    internal fun modelConversations(except: String, routeEpoch: String): List<List<TurnRecord>> =
+        conversations(except).map { turns -> turns.filter { it.shareableContext && it.contextScope == "main" && routeEpoch.isNotBlank() && it.routeEpoch == routeEpoch } }.filter { it.isNotEmpty() }
 
-    internal fun summaryTurns(date: LocalDate): List<TurnRecord> = turns.value.filter {
-        it.date == date && it.shareableContext && it.note == null && it.answer.isNotBlank() &&
+    internal fun summaryTurns(date: LocalDate, routeEpoch: String): List<TurnRecord> = turns.value.filter {
+        it.date == date && routeEpoch.isNotBlank() && it.routeEpoch == routeEpoch && it.contextScope == "main" && it.shareableContext && it.note == null && it.answer.isNotBlank() &&
             (it.problem.isEmpty() || it.problem == ANSWER_TOO_LATE || it.problem == ANSWER_CUT_SHORT)
     }
 
@@ -379,7 +382,7 @@ private fun TurnRecord.toJson(): JSONObject = JSONObject()
                 if (it.errand.isNotEmpty()) put("errand", it.errand).put("ended", it.ended).put("result", it.result).put("said", it.said)
             }
     }))
-    .put("closes", closes).put("from", from).put("offline", offline).put("localOnly", localOnly)
+    .put("closes", closes).put("from", from).put("offline", offline).put("localOnly", localOnly).put("routeEpoch", routeEpoch).put("contextScope", contextScope)
     .apply { note?.let { put("note", JSONObject().put("words", it.words).put("lengthMs", it.lengthMs).put("state", it.state.name)) } }
 
 private fun turnFrom(o: JSONObject): TurnRecord? = runCatching {
@@ -402,6 +405,8 @@ private fun turnFrom(o: JSONObject): TurnRecord? = runCatching {
         offline = o.optBoolean("offline"),
         // Older files identify offline fallback turns but carry no provenance for explicitly-selected phone models.
         localOnly = o.optBoolean("localOnly") || o.optBoolean("offline"),
+        routeEpoch = o.optString("routeEpoch"),
+        contextScope = o.optString("contextScope", "main"),
         note = o.optJSONObject("note")?.let {
             VoiceNote(it.optString("words"), it.optLong("lengthMs"), runCatching { NoteState.valueOf(it.optString("state")) }.getOrDefault(NoteState.DONE))
         },
