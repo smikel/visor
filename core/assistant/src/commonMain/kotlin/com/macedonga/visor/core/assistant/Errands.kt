@@ -206,10 +206,13 @@ internal class Errands(private val diary: Diary, private val notices: ErrandNoti
     }
 
     /** The wearer turned the assistant or Visor off: nothing goes on, and no model is asked for a sentence. */
-    fun stopAll() {
+    fun stopAll() = stopBefore(null)
+
+    /** Cancel only jobs from previous route selections; the observer may see a new active request. */
+    fun stopBefore(activeEpoch: String?) {
+        fun old(errand: Errand) = activeEpoch == null || staleRoute(errand.call.routeEpoch, activeEpoch)
         val (all, untold) = synchronized(lock) {
-            running.forEach { it.silent = true }
-            running.toList() to telling.toList()
+            running.filter(::old).onEach { it.silent = true } to telling.filter(::old)
         }
         all.forEach { it.job.cancel() }
         for (errand in untold) {

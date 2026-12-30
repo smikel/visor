@@ -68,6 +68,7 @@ class VoiceNotes internal constructor(
     // The recogniser while it hears a kept recording.
     @Volatile
     private var rehearing: Ears? = null
+    @Volatile private var rehearingEpoch = ""
 
     init {
         settle()
@@ -87,7 +88,10 @@ class VoiceNotes internal constructor(
     }
 
     /** Finish old-destination recording without routing its audio to the new provider. */
-    internal fun routeChanged() { makeWay(); finish("assistant destination changed") }
+    internal fun routeChanged(epoch: String) {
+        if (staleRoute(rehearingEpoch, epoch)) makeWay()
+        if (staleRoute(take?.let { diary.turn(it.id)?.routeEpoch }, epoch)) finish("assistant destination changed")
+    }
 
     /** The glasses' microphone is about to be heard: it goes before a kept recording, as the phone may run one recogniser only. */
     internal fun makeWay() {
@@ -342,6 +346,7 @@ class VoiceNotes internal constructor(
             onDone = { done.complete(Unit) },
         ) ?: return ""
         try {
+            rehearingEpoch = epoch
             rehearing = ears
             ears.start()
             started = true

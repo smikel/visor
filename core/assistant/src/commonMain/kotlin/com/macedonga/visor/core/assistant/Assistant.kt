@@ -748,7 +748,7 @@ class Assistant(
         }
 
     // A reply asked for and not yet dictated: the next request's words are its text.
-    private class AwaitingReply(val conversation: Conversation, val until: Long)
+    private class AwaitingReply(val conversation: Conversation, val until: Long, val epoch: String)
 
     @Volatile
     private var awaitingReply: AwaitingReply? = null
@@ -787,24 +787,28 @@ class Assistant(
         scope.launch {
             store.config.map { it.routeEpoch }.distinctUntilChanged().drop(1).collect { epoch ->
                 for ((id, job) in appAnswers.entries) {
-                    if (diary.turn(id)?.routeEpoch != epoch) { job.cancel(); update(id) { it.copy(problem = "Assistant destination changed; ask again") } }
+                    if (staleRoute(diary.turn(id)?.routeEpoch, epoch)) { job.cancel(); update(id) { it.copy(problem = "Assistant destination changed; ask again") } }
                 }
-                typed?.takeIf { diary.turn(it.id)?.routeEpoch != epoch }?.let { it.asked.complete(Unit); typed = null }
-                liveAi.end("assistant provider changed")
-                brain.errands.stopAll()
-                link?.let { l ->
-                    l.asking?.stop()
-                    if (l.voiced.isNotEmpty()) l.cut.add(l.voiced)
+                typed?.takeIf { staleRoute(diary.turn(it.id)?.routeEpoch, epoch) }?.let { it.asked.complete(Unit); if (typed === it) typed = null }
+                val l = link
+                val liveId = liveAi.sessionId.ifEmpty { liveAi.interaction }
+                if (liveAi.active && staleRoute(l?.routes?.get(liveId), epoch)) liveAi.end("assistant provider changed")
+                brain.errands.stopBefore(epoch)
+                l?.asking?.takeIf { staleRoute(l.routes[it.interaction], epoch) }?.stop()
+                if (l != null && l.voiced.isNotEmpty() && staleRoute(l.routes[l.voiced], epoch)) {
+                    l.cut.add(l.voiced)
                     l.voiced = ""
-                    l.microphoneGeneration++
                 }
-                voiceNotes.routeChanged()
-                ears?.stop()
-                ears = null
-                awaitingReply = null
-                early = null
-                pending?.image?.cancel()
-                pending = null
+                if (staleRoute(l?.listening?.let { l.routes[it] }, epoch)) {
+                    if (l != null) l.microphoneGeneration++
+                    val old = ears
+                    old?.stop()
+                    if (ears === old) ears = null
+                }
+                voiceNotes.routeChanged(epoch)
+                awaitingReply?.takeIf { staleRoute(it.epoch, epoch) }?.let { if (awaitingReply === it) awaitingReply = null }
+                early?.takeIf { staleRoute(it.epoch, epoch) }?.let { if (early === it) early = null }
+                pending?.takeIf { staleRoute(it.epoch, epoch) }?.let { it.image.cancel(); if (pending === it) pending = null }
             }
         }
         scope.launch { store.config.map { it.enabled }.distinctUntilChanged().drop(1).collect { if (!it) stopErrands() } }
@@ -1638,7 +1642,7 @@ class Assistant(
             return
         }
         say("Understood $intent, slots ${(slots as? Map<*, *>)?.keys?.joinToString() ?: "none"}")
-        if (wantAudio() && awaitingReply?.takeIf { currentTimeMillis() < it.until } == null) {
+        if (wantAudio() && awaitingReply?.takeIf { currentTimeMillis() < it.until && routeMatches(it.epoch, store.config.value.routeEpoch) } == null) {
             if (intent == "IN:START_LIVE_AI" || (intent == "IN:WAKE_WORD" && interaction in l.closed)) {
                 doneWithoutModel(intent)
                 return
@@ -1769,7 +1773,7 @@ class Assistant(
             scope.launch { if (current()) answer(l, interaction, transcript, visual, glasses, currentMic = currentMic) }
             return
         }
-        val waiting = awaitingReply?.takeIf { currentTimeMillis() < it.until }
+        val waiting = awaitingReply?.takeIf { currentTimeMillis() < it.until && routeMatches(it.epoch, store.config.value.routeEpoch) }
         when {
             stopsReply(l, transcript) -> scope.launch { if (current()) giveUp(l, interaction, transcript) }
             // Given up, in the glasses' understanding or in the wearer's words.
@@ -1915,7 +1919,7 @@ class Assistant(
         if (conversation != null && content.isNotEmpty()) return sendReply(l, interaction, transcript, conversation, content)
         record(TurnRecord(interaction, currentTimeMillis(), transcript))
         if (conversation == null) return speakTurn(l, interaction, transcript, "Tell the wearer there is no message to reply to.")
-        awaitingReply = AwaitingReply(conversation, currentTimeMillis() + REPLY_WAIT_MS)
+        awaitingReply = AwaitingReply(conversation, currentTimeMillis() + REPLY_WAIT_MS, l.route(interaction))
         say("Asking what to reply to ${conversation.sender} on ${conversation.app}")
         speakTurn(l, interaction, transcript, "Ask the wearer what they want to reply to ${conversation.toldAs()}.")
     }
