@@ -785,7 +785,10 @@ class Assistant(
         // Do not keep a remote Live microphone, recogniser or pending reply alive across the local-only boundary.
         // This leaves the glasses paired and their Bluetooth connection alone.
         scope.launch {
-            store.config.map { it.routeEpoch }.distinctUntilChanged().drop(1).collect { epoch ->
+            store.config.map { it.routeEpoch }.distinctUntilChanged().drop(1).collect { epoch -> synchronized(store) {
+                // A rapid A -> B -> A can conflate observer notifications; never sweep a newer epoch as stale.
+                // Config mutation uses the same reentrant lock and these cancellation operations do not suspend.
+                if (!routeMatches(epoch, store.config.value.routeEpoch)) return@synchronized
                 for ((id, job) in appAnswers.entries) {
                     if (staleRoute(diary.turn(id)?.routeEpoch, epoch)) { job.cancel(); update(id) { it.copy(problem = "Assistant destination changed; ask again") } }
                 }
@@ -809,7 +812,7 @@ class Assistant(
                 awaitingReply?.takeIf { staleRoute(it.epoch, epoch) }?.let { if (awaitingReply === it) awaitingReply = null }
                 early?.takeIf { staleRoute(it.epoch, epoch) }?.let { if (early === it) early = null }
                 pending?.takeIf { staleRoute(it.epoch, epoch) }?.let { it.image.cancel(); if (pending === it) pending = null }
-            }
+            } }
         }
         scope.launch { store.config.map { it.enabled }.distinctUntilChanged().drop(1).collect { if (!it) stopErrands() } }
         scope.launch {
