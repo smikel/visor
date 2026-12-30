@@ -3,6 +3,9 @@ package com.macedonga.visor.metaai
 import android.app.Application
 import android.content.Context
 import com.macedonga.visor.core.assistant.*
+import com.macedonga.visor.core.assistant.agents.Agent
+import com.macedonga.visor.core.assistant.agents.AgentKind
+import com.macedonga.visor.core.assistant.agents.AgentStore
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -63,5 +66,28 @@ class QuickProviderStoreTest {
         assertEquals("changed-endpoint", s.config.value.agentGeneration)
         assertNotEquals(prior, s.config.value.routeEpoch)
         assertEquals("changed-endpoint", AssistantConfigStore(prefs).config.value.agentGeneration)
+    }
+
+    @Test fun changingAnExistingAgentRequiresFreshReselectionAndPersistsGeneration() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val agentPrefs = ctx.getSharedPreferences("quick-agent-connection", Context.MODE_PRIVATE)
+        val routePrefs = ctx.getSharedPreferences("quick-agent-selection", Context.MODE_PRIVATE)
+        val agents = AgentStore(agentPrefs)
+        val routes = AssistantConfigStore(routePrefs)
+        agents.add(Agent(id = "fixture-agent", kind = AgentKind.CHAT, name = "Fixture", url = "https://first.example/v1", secret = "dummy", model = "test"))
+        val first = checkNotNull(agents.get("fixture-agent"))
+        routes.answer(AiService("agent fixture-agent", "Fixture"), true)
+        assertTrue(routes.answerWith(first.id, first.name, quick = true, generation = first.routeGeneration))
+        val oldEpoch = routes.config.value.routeEpoch
+        agents.update(first.id) { it.copy(name = "Renamed", session = "next") }
+        assertEquals(first.routeGeneration, agents.get(first.id)?.routeGeneration)
+        agents.update(first.id) { it.copy(url = "https://other.example/v1") }
+        val changed = checkNotNull(AgentStore(agentPrefs).get(first.id))
+        assertNotEquals(first.routeGeneration, changed.routeGeneration)
+        assertEquals(first.routeGeneration, routes.config.value.agentGeneration)
+        assertEquals(oldEpoch, routes.config.value.routeEpoch)
+        assertTrue(routes.answerWith(changed.id, changed.name, quick = true, generation = changed.routeGeneration))
+        assertNotEquals(oldEpoch, routes.config.value.routeEpoch)
+        assertEquals(changed.routeGeneration, AssistantConfigStore(routePrefs).config.value.agentGeneration)
     }
 }

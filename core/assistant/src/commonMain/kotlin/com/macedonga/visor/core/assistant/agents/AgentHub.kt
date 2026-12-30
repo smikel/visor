@@ -116,7 +116,7 @@ class AgentHub(val store: AgentStore, private val version: String, private val o
                 _approvals.update { all -> all.filter { it.id != approval.id } + approval.copy(routeGeneration = agent.routeGeneration) }
                 note("${agent.kind.name.lowercase()} asks for approval")
             }
-            override fun settled(approvalId: String) = _approvals.update { all -> all.filter { it.id != approvalId } }
+            override fun settled(approvalId: String) = _approvals.update { all -> all.filter { it.id != approvalId || it.routeGeneration != agent.routeGeneration } }
             override fun open(approvals: List<Approval>) {
                 if (store.get(agent.id)?.routeGeneration != agent.routeGeneration) return
                 _approvals.update { all -> all.filter { it.agentId != agent.id } + approvals.map { it.copy(routeGeneration = agent.routeGeneration) } }
@@ -132,7 +132,7 @@ class AgentHub(val store: AgentStore, private val version: String, private val o
             AgentKind.OPENCLAW -> ClawLink(agent, version, os, scope, events)
             AgentKind.HERMES -> HermesLink(agent, events)
             AgentKind.CHAT -> ChatLink(agent, events)
-            AgentKind.MANUS -> ManusLink(agent, events) { task -> store.update(agent.id) { it.copy(session = task) } }
+            AgentKind.MANUS -> ManusLink(agent, events) { task -> store.update(agent.id) { if (it.routeGeneration == agent.routeGeneration) it.copy(session = task) else it } }
             AgentKind.DOT -> dots?.let { DotLink(agent, it, events) }
         }
     }
@@ -186,7 +186,7 @@ class AgentHub(val store: AgentStore, private val version: String, private val o
 
     /** The wearer's answer to [approval]. It leaves the list at once and comes back if the agent did not get it. */
     fun resolve(approval: Approval, allow: Boolean) {
-        _approvals.update { all -> all.filter { it.id != approval.id } }
+        _approvals.update { all -> all.filter { it.id != approval.id || it.routeGeneration != approval.routeGeneration } }
         scope.launch {
             try {
                 val agent = store.get(approval.agentId)?.takeIf { it.enabled && approval.routeGeneration.isNotBlank() && it.routeGeneration == approval.routeGeneration } ?: return@launch
