@@ -14,7 +14,7 @@ import javax.inject.Inject
 /** The Meta AI pages' model on Android: the common diary, alive as long as the pages are. */
 @HiltViewModel
 class MetaAiModel @Inject constructor(
-    assistant: Assistant,
+    val assistant: Assistant,
     connection: GlassesConnection,
     val store: AssistantConfigStore,
     reminders: Reminders,

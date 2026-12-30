@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +57,7 @@ import com.macedonga.visor.res.Res
 import com.macedonga.visor.ui.nowMillis
 import com.macedonga.visor.core.assistant.NoteState
 import com.macedonga.visor.core.assistant.ON_GLASSES
+import com.macedonga.visor.core.assistant.Provider
 import com.macedonga.visor.core.assistant.TurnRecord
 import com.macedonga.visor.core.assistant.date
 import com.macedonga.visor.core.design.LightFrame
@@ -98,7 +100,7 @@ private fun talkKey(date: LocalDate, id: String) = "c-$date-$id"
 /** Meta AI: the diary by day, newest first, with the composer at the foot. */
 @OptIn(ExperimentalUuidApi::class)
 @Composable
-fun MetaAiPage(model: MetaAi, onSettings: () -> Unit, onMemories: () -> Unit, onSession: (String) -> Unit) {
+fun MetaAiPage(model: MetaAi, onSettings: () -> Unit, onMemories: () -> Unit, onSession: (String) -> Unit, quickProvider: (@Composable () -> Unit)? = null) {
     val colors = Visor.colors
     val phone = LocalAssistantPhone.current
     val haptics = rememberHaptics()
@@ -132,9 +134,16 @@ fun MetaAiPage(model: MetaAi, onSettings: () -> Unit, onMemories: () -> Unit, on
     // Which conversation the composer would add to: one picked, a new one, or the one still open.
     var continuing by rememberSaveable { mutableStateOf<String?>(null) }
     var fresh by rememberSaveable { mutableStateOf(false) }
-    val open = remember(turns, now) { model.openConversation() }
+    val epoch = config.routeEpoch
+    var shownEpoch by rememberSaveable { mutableStateOf(epoch) }
+    LaunchedEffect(epoch) {
+        if (shownEpoch != epoch) { continuing = null; fresh = true; phoneListening = false; shownEpoch = epoch }
+    }
+    val open = remember(turns, now, epoch) { model.openConversation() }
     val target = continuing ?: open.takeUnless { fresh }
-    val targetLabel = target?.let { id ->
+    // Its Muse remembers the one chat whatever the diary's conversations are: none to pick or leave.
+    val oneChat = config.provider == Provider.MUSE && config.museOneChat
+    val targetLabel = target?.takeUnless { oneChat }?.let { id ->
         turns.lastOrNull { it.conversation == id }?.let { t -> if (t.date == today()) clockTime(t.at) else dayTitle(t.date) + ", " + clockTime(t.at) }
     }
 
@@ -305,25 +314,32 @@ fun MetaAiPage(model: MetaAi, onSettings: () -> Unit, onMemories: () -> Unit, on
             Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(bottom = 104.dp),
         )
 
-        if (configured) {
-            Composer(
-                continuing = targetLabel,
-                onLetGo = {
-                    haptics.tick(0.4f)
-                    continuing = null
-                    fresh = true
-                },
-                onSend = { question ->
-                    val conversation = continuing ?: if (fresh) Uuid.random().toString() else null
-                    model.ask(question, conversation)
-                    continuing = null
-                    fresh = false
-                    scope.launch { list.animateScrollToItem(0) }
-                },
-                onListening = { phoneListening = it },
-                onLevel = { light.pulse(it * 0.14f) },
-                modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { composerPx = it.height },
-            )
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { composerPx = it.height },
+        ) {
+            quickProvider?.invoke()
+            if (configured) key(epoch) {
+                Composer(
+                    continuing = targetLabel,
+                    onLetGo = {
+                        haptics.tick(0.4f)
+                        continuing = null
+                        fresh = true
+                    },
+                    onSend = { question ->
+                        // A retiring composer's late mic callback or queued send must not target a new AI.
+                        if (model.config.value.routeEpoch == epoch) {
+                            val conversation = continuing ?: if (fresh) Uuid.random().toString() else null
+                            model.ask(question, conversation)
+                            continuing = null
+                            fresh = false
+                            scope.launch { list.animateScrollToItem(0) }
+                        }
+                    },
+                    onListening = { phoneListening = it },
+                    onLevel = { light.pulse(it * 0.14f) },
+                )
+            } else if (quickProvider != null) Spacer(Modifier.navigationBarsPadding().height(8.dp))
         }
     }
 
@@ -350,12 +366,14 @@ fun MetaAiPage(model: MetaAi, onSettings: () -> Unit, onMemories: () -> Unit, on
         }
     }
     val voiceQuestion = stringResource(Res.string.meta_ai_voice_question)
+    val noteWord = stringResource(Res.string.meta_ai_note)
     pressed?.let { what ->
         Actions(
-            what, turns, asking, configured,
+            what, turns, asking, configured, canContinue = !oneChat,
             onDismiss = { pressed = null },
             onCopy = { turn -> phone.copy(if (turn.note != null) noteText(turn) else turn.answer, turn.question.ifBlank { voiceQuestion }) },
             onShare = { phone.share(if (it.note != null) noteText(it) else shareText(it, voiceQuestion), it.image.takeIf { p -> p.isNotEmpty() }) },
+            onShareSound = { phone.shareSound(it.audio, soundName(it, noteWord)) },
             onAgain = { model.askAgain(it.interactionId) },
             onContinue = { c ->
                 continuing = c.id
@@ -376,9 +394,11 @@ private fun Actions(
     turns: List<TurnRecord>,
     asking: Set<String>,
     configured: Boolean,
+    canContinue: Boolean,
     onDismiss: () -> Unit,
     onCopy: (TurnRecord) -> Unit,
     onShare: (TurnRecord) -> Unit,
+    onShareSound: (TurnRecord) -> Boolean,
     onAgain: (TurnRecord) -> Unit,
     onContinue: (DiaryConversation) -> Unit,
     onDelete: (Set<String>) -> Unit,
@@ -407,7 +427,7 @@ private fun Actions(
                     if (answered) ActionRow(VisorIcons.Copy, stringResource(Res.string.meta_ai_copy)) { then { onCopy(turn) } }
                     if (answered) ActionRow(VisorIcons.Share, stringResource(Res.string.meta_ai_share)) { then { onShare(turn) } }
                     if (turn.from.isEmpty() && turn.problem != ON_GLASSES && !turn.awaiting(asking)) ActionRow(VisorIcons.Replay, stringResource(Res.string.meta_ai_again)) { then { onAgain(turn) } }
-                    ActionRow(VisorIcons.Reply, stringResource(Res.string.meta_ai_continue)) { then { onContinue(pressed.conversation) } }
+                    if (canContinue) ActionRow(VisorIcons.Reply, stringResource(Res.string.meta_ai_continue)) { then { onContinue(pressed.conversation) } }
                     ActionRow(VisorIcons.Trash, stringResource(Res.string.meta_ai_delete)) { then { onDelete(setOf(turn.interactionId)) } }
                     val all = whole(pressed.conversation)
                     if (all.size > 1) {
@@ -421,7 +441,20 @@ private fun Actions(
                     SheetTitle(turn.questionWords())
                     if (noteText(turn).isNotEmpty()) {
                         ActionRow(VisorIcons.Copy, stringResource(Res.string.meta_ai_copy)) { then { onCopy(turn) } }
-                        ActionRow(VisorIcons.Share, stringResource(Res.string.meta_ai_share)) { then { onShare(turn) } }
+                        ActionRow(VisorIcons.Share, stringResource(Res.string.meta_ai_share_text)) { then { onShare(turn) } }
+                    }
+                    // As its player shows: a note without words has nothing but its sound.
+                    if (turn.note?.let { it.state != NoteState.RECORDING && it.lengthMs > 0 } == true) {
+                        var gone by remember { mutableStateOf(false) }
+                        ActionRow(VisorIcons.Share, stringResource(Res.string.meta_ai_share_sound)) { if (onShareSound(turn)) onDismiss() else gone = true }
+                        if (gone) {
+                            Text(
+                                stringResource(Res.string.meta_ai_share_sound_failed),
+                                style = Visor.type.label,
+                                color = colors.signal,
+                                modifier = Modifier.padding(start = SIDE + 38.dp, end = SIDE, bottom = 10.dp),
+                            )
+                        }
                     }
                     // Without a model there is nothing more to make of a note that has its words.
                     if (turn.note?.state == NoteState.DONE && (turn.note?.words.isNullOrEmpty() || (configured && turn.question.isEmpty()))) {
@@ -461,6 +494,13 @@ private fun ActionRow(icon: ImageVector, text: String, onClick: () -> Unit) {
 /** A voice note as text: its title, its summary and its words. */
 private fun noteText(turn: TurnRecord): String =
     listOf(turn.question, turn.answer, turn.note?.words.orEmpty()).filter { it.isNotBlank() }.joinToString("\n\n")
+
+/** What a note's recording is called where it is shared: its title, or [word] and its day. */
+private fun soundName(turn: TurnRecord, word: String): String =
+    turn.question.replace(NOT_IN_NAMES, " ").trim().take(60).trim().trimEnd('.').ifEmpty { "$word ${turn.date}" }
+
+// What file systems and other apps refuse in a name.
+private val NOT_IN_NAMES = Regex("[\\\\/:*?\"<>|\\x00-\\x1f]+")
 
 /** The question and its answer as text. */
 private fun shareText(turn: TurnRecord, voiceQuestion: String): String {

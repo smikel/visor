@@ -249,6 +249,7 @@ fun AssistantSettingsPage(model: AssistantSettings, onLogin: () -> Unit, open: (
     }
     val noSearch by model.store.noSearch.collectAsStateWithLifecycle()
     val noAudio by model.store.noAudio.collectAsStateWithLifecycle()
+    val noFast by model.store.noFast.collectAsStateWithLifecycle()
 
     var trial by remember { mutableStateOf("") }
     var trialError by remember { mutableStateOf<Throwable?>(null) }
@@ -306,6 +307,7 @@ fun AssistantSettingsPage(model: AssistantSettings, onLogin: () -> Unit, open: (
                             Icon(VisorIcons.Chevron, null, Modifier.padding(start = 8.dp).size(16.dp), tint = Visor.colors.textTertiary)
                         }
                     },
+                    if (ownMuse && config.muse.isNotEmpty()) row { model.Toggle("muse_one_chat") } else null,
                     // Shown while the browser is out too: a refused page tells Visor nothing.
                     if (plan && config.chatGpt.isEmpty() && registered && signIn !is ChatGptPlan.SignIn.Finishing) row {
                         ValueRow(
@@ -320,6 +322,10 @@ fun AssistantSettingsPage(model: AssistantSettings, onLogin: () -> Unit, open: (
                             modelWords(config.answerModel).ifEmpty { stringResource(Res.string.settings_not_set) },
                             onClick = { sheet = "model" },
                         )
+                    } else null,
+                    if (config.provider.fast) row {
+                        val refused = config.fast && "${config.provider.name} ${config.answerModel}" in noFast
+                        model.Toggle("fast", problem = if (refused) stringResource(Res.string.ai_fast_unavailable) else null)
                     } else null,
                     if (!ownMuse && !ownAgent && !ownPhone) row {
                         ValueRow(
@@ -409,6 +415,13 @@ fun AssistantSettingsPage(model: AssistantSettings, onLogin: () -> Unit, open: (
                         ToggleRow(stringResource(Res.string.ai_web), config.liveWebSearch, { on -> model.store.update { it.copy(liveWebSearch = on) } })
                     } else null,
                     row { ToggleRow(stringResource(Res.string.ai_live_sound), config.liveReadySound, { on -> model.store.update { it.copy(liveReadySound = on) } }) },
+                    if (config.vision && liveProvider != Provider.GROK) row {
+                        ToggleRow(
+                            stringResource(Res.string.ai_live_voice_only_look),
+                            config.liveVoiceOnlyLook,
+                            { on -> model.store.update { it.copy(liveVoiceOnlyLook = on) } },
+                        )
+                    } else null,
                     config.liveService?.takeIf { !config.liveSameProvider && config.hasLiveModel }?.let { live -> row { ConsentRow(model.store, live) } },
                 )
             }
@@ -551,7 +564,8 @@ fun AssistantSettingsPage(model: AssistantSettings, onLogin: () -> Unit, open: (
                     { model.Toggle("low_vision") },
                     if (model.shows("confirm_on_display")) row { model.Toggle("confirm_on_display") } else null,
                     if (model.shows("cards_on_display")) row { model.Toggle("cards_on_display") } else null,
-                    {
+                    // With one chat it only parts the diary: Muse remembers all of it.
+                    if (ownMuse && config.museOneChat) null else row {
                         PillsRow(
                             stringResource(Res.string.ai_memory_window),
                             listOf(5, 10, 20, 30).map { it to stringResource(Res.string.ai_minutes, it) },

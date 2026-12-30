@@ -105,6 +105,8 @@
     <string name="details_length">Durée</string>
     <string name="details_size">Taille</string>
     <string name="details_name">Nom</string>
+    <string name="details_share_sound">Partager le son</string>
+    <string name="details_sound_failed">Impossible d\'obtenir le son</string>
     <string name="details_where">Lieu</string>
     <string name="details_model">Modèle</string>
     <string name="details_exposure">Exposition</string>
@@ -276,6 +278,9 @@
     <string name="voice_tone_midhigh_cheerful">Médium-aiguë, enjouée</string>
     <string name="voice_tone_medium_neutral">Médium, neutre</string>
     <string name="voice_tone_medium_warm">Médium, chaleureuse</string>
+    <string name="voice_tone_medium_gentle">Médium, douce</string>
+    <string name="voice_tone_warm_cheerful">Chaleureuse, enjouée</string>
+    <string name="voice_tone_bright">Brillante</string>
     <string name="voice_tone_medium_soft_narrative">Médium, douce, narrative</string>
     <string name="voice_tone_mid_clear">Médium, claire</string>
     <string name="voice_tone_mid_direct">Médium, directe</string>
@@ -367,6 +372,9 @@
     <string name="meta_ai_set_up">Configurer le modèle</string>
     <string name="meta_ai_copy">Copier</string>
     <string name="meta_ai_share">Partager</string>
+    <string name="meta_ai_share_text">Partager le texte</string>
+    <string name="meta_ai_share_sound">Partager l\'enregistrement</string>
+    <string name="meta_ai_share_sound_failed">Impossible de partager l\'enregistrement</string>
     <string name="meta_ai_again">Redemander</string>
     <string name="meta_ai_continue">Continuer cette conversation</string>
     <string name="meta_ai_delete">Supprimer</string>
@@ -702,12 +710,14 @@
     <string name="ai_chatgpt_other_sub">Si la page de ChatGPT affiche une erreur, ou pour changer de compte ou d\'espace de travail</string>
     <string name="ai_provider_muse_sub">Avec votre connexion Meta</string>
     <string name="ai_muse_account">Votre Muse</string>
+    <string name="ai_muse_one_chat">Une seule discussion avec Muse</string>
     <string name="ai_muse_none">Ce compte Meta n\'a pas de Muse</string>
     <string name="ai_muse_removed">Visor a été supprimé dans l\'app Muse</string>
     <string name="ai_muse_login_ended">Connectez-vous à Meta pour utiliser votre Muse</string>
     <string name="ai_muse_failed">Non connecté : %1$s</string>
     <string name="ai_web_unavailable">Ce modèle ne peut pas chercher sur le web</string>
     <string name="ai_audio_unavailable">Ce modèle n\'accepte pas l\'audio</string>
+    <string name="ai_fast_unavailable">Ce modèle ne peut pas répondre plus vite</string>
     <string name="ai_key_checking">Vérification auprès du fournisseur…</string>
     <plurals name="ai_key_works">
         <item quantity="one">Valide · %d modèle</item>
@@ -717,6 +727,7 @@
     <string name="ai_key_failed">Impossible de joindre le fournisseur : %1$s</string>
     <string name="ai_paste">Coller</string>
     <string name="ai_model">Modèle</string>
+    <string name="ai_fast">Réponses plus rapides, prix plus élevé</string>
     <string name="ai_default_model">Par défaut (%1$s)</string>
     <string name="ai_other_model">Saisir un identifiant de modèle…</string>
     <string name="ai_other_voice">Saisir un identifiant de voix…</string>
@@ -1380,6 +1391,7 @@
     <string name="import_alone_by_hand">Importez d\'abord une fois à la main</string>
     <string name="import_alone_same_wifi">Le téléphone et les lunettes doivent être sur le même Wi-Fi</string>
     <string name="ai_live_sound">Son quand elle est prête à écouter</string>
+    <string name="ai_live_voice_only_look">Regarder sur demande en mode voix seule</string>
     <string name="hold_to_app">Envoyer à une autre app</string>
     <string name="hold_intent">Intent Android</string>
     <string name="ai_maps">App de cartes pour les itinéraires</string>

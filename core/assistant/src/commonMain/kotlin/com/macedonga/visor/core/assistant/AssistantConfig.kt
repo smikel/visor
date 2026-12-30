@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlin.uuid.Uuid
 
 /** How the assistant answers. The key stays in this app's private storage. */
 data class AssistantConfig(
@@ -17,6 +18,8 @@ data class AssistantConfig(
     val webSearch: Boolean = false,
     // Send the glasses' microphone audio straight to the model instead of a transcript.
     val audioInput: Boolean = false,
+    // The providers paid more to answer sooner, each turned on by itself so that no other costs more (#276).
+    val fastFor: Set<Provider> = emptySet(),
     // Let a visual question use the glasses' camera.
     val vision: Boolean = true,
     // Include a photo from the glasses' camera with every question while vision is on.
@@ -48,6 +51,8 @@ data class AssistantConfig(
     val chatGpt: String = "",
     // The Muse this phone is paired with, by its name; empty when none.
     val muse: String = "",
+    // Every question to Muse goes into one chat that lasts, not one for each conversation (#272).
+    val museOneChat: Boolean = false,
     // The agent that answers everything for the AGENT provider, by its id, and its name.
     val agent: String = "",
     val agentName: String = "",
@@ -66,10 +71,14 @@ data class AssistantConfig(
     val liveWebSearch: Boolean = false,
     /** A short sound in the glasses once Live AI hears the wearer (#258). */
     val liveReadySound: Boolean = true,
+    // In Live AI voice only, let the model turn the camera on briefly when asked to look.
+    val liveVoiceOnlyLook: Boolean = false,
     // Questions the wearer's own wake phrase starts go to this OpenAI-compatible server instead (#100); off while empty.
     val phraseBaseUrl: String = "",
     val phraseApiKey: String = "",
     val phraseModel: String = "",
+    // A provider/model/account switch opens a new conversation scope, persisted across process restarts.
+    val routeEpoch: String = "",
 ) {
     /** Only the explicitly selected native provider is a local-only session. A cloud provider with an offline fallback is not. */
     val localOnly: Boolean get() = provider == Provider.PHONE
@@ -77,6 +86,11 @@ data class AssistantConfig(
     /** The model for a question the custom wake phrase started, or null when that phrase uses the main one. */
     val phraseConfig: AssistantConfig? get() = if (localOnly || phraseBaseUrl.isBlank()) null
         else copy(provider = Provider.OPENAI_COMPATIBLE, baseUrl = phraseBaseUrl, apiKey = phraseApiKey, model = phraseModel, linesModel = "")
+
+    /** Questions go out on the provider's faster tier, at its higher price. */
+    val fast: Boolean get() = provider.fast && provider in fastFor
+
+    fun withFast(on: Boolean) = copy(fastFor = if (on) fastFor + provider else fastFor - provider)
 
     /** A model can answer: a service needs its key or sign-in, an OpenAI-compatible server may need neither. */
     val hasModel: Boolean get() = when (provider) {
@@ -145,6 +159,9 @@ val AssistantConfig.services: List<AiService> get() = listOfNotNull(
 
 /** The [PhoneData] these names stand for, without the ones this Visor does not know. */
 internal fun phoneDataOf(names: Collection<String>): Set<PhoneData> = PhoneData.entries.filter { it.name in names }.toSet()
+
+/** The providers these names stand for, without the ones this Visor does not know. */
+internal fun providersOf(names: Collection<String>): Set<Provider> = Provider.entries.filter { it.name in names }.toSet()
 
 /** Who says the answer out loud. */
 enum class TtsPath { GLASSES, PHONE, CLOUD }
@@ -232,43 +249,87 @@ class AssistantConfigStore(private val prefs: Prefs) {
         prefs.edit().putStringSet(NO_AUDIO, keys).apply()
     }
 
+    private val _noFast = MutableStateFlow(prefs.getStringSet(NO_FAST, null).orEmpty().toSet())
+    /** The provider and model pairs without a faster tier, so their answers come at the usual speed and price. */
+    val noFast: StateFlow<Set<String>> = _noFast.asStateFlow()
+
+    fun cannotHurry(c: AssistantConfig): Boolean = modelKey(c) in _noFast.value
+
+    fun markCannotHurry(c: AssistantConfig) = setNoFast(_noFast.value + modelKey(c))
+
+    private fun setNoFast(keys: Set<String>) {
+        _noFast.value = keys
+        prefs.edit().putStringSet(NO_FAST, keys).apply()
+    }
+
     /**
      * Another provider, with the key and models it had last time; the ones left keep theirs for the way back. A
      * ChatGPT sign-in stays with ChatGPT.
      */
-    fun switchProvider(to: Provider) {
-        val c = _config.value
-        if (c.provider == to) return
-        val slots = runCatching { JSONObject(prefs.getString(SLOTS, null) ?: "{}") }.getOrDefault(JSONObject())
-        slots.put(c.provider.name, JSONObject().put("key", c.apiKey).put("model", c.model).put("lines", c.linesModel))
-        prefs.edit().putString(SLOTS, slots.toString()).apply()
-        val slot = slots.optJSONObject(to.name)
-        // If Live AI was sharing the old provider's key, keep that key on Live AI now that the main provider moved.
-        val carriedLiveKey = if (c.liveProvider == c.provider && c.liveApiKey.isBlank()) c.apiKey else c.liveApiKey
-        val carriedLiveUrl = if (c.liveProvider == Provider.OPENAI_COMPATIBLE && c.provider == Provider.OPENAI_COMPATIBLE) c.baseUrl else c.liveBaseUrl
-        update {
-            it.copy(
-                provider = to,
-                apiKey = slot?.optString("key").orEmpty(),
-                model = slot?.optString("model").orEmpty(),
-                linesModel = slot?.optString("lines").orEmpty(),
-                liveApiKey = carriedLiveKey,
-                liveBaseUrl = carriedLiveUrl,
-            )
-        }
+    private fun savedSlots(): JSONObject =
+        runCatching { JSONObject(prefs.getString(SLOTS, null) ?: "{}") }.getOrDefault(JSONObject())
+
+    private fun saveSlot(slots: JSONObject, c: AssistantConfig) {
+        slots.put(c.provider.name, JSONObject().put("key", c.apiKey).put("model", c.model).put("lines", c.linesModel)
+            .apply { if (c.provider == Provider.OPENAI_COMPATIBLE) put("url", c.baseUrl) })
     }
 
-    /** Has the agent [id] answer every question, or with none the provider from before it. */
-    fun answerWith(id: String?, name: String = "") {
+    private fun withProvider(c: AssistantConfig, to: Provider, slots: JSONObject): AssistantConfig {
+        if (c.provider == to) return c
+        val slot = slots.optJSONObject(to.name)
+        // Keep the prior complete Live settings when they were shared with the main provider.
+        val carriedLiveKey = if (c.liveProvider == c.provider && c.liveApiKey.isBlank()) c.apiKey else c.liveApiKey
+        val carriedLiveUrl = if (c.liveProvider == Provider.OPENAI_COMPATIBLE && c.provider == Provider.OPENAI_COMPATIBLE) c.baseUrl else c.liveBaseUrl
+        return c.copy(
+            provider = to, apiKey = slot?.optString("key").orEmpty(), model = slot?.optString("model").orEmpty(),
+            linesModel = slot?.optString("lines").orEmpty(),
+            baseUrl = if (to == Provider.OPENAI_COMPATIBLE) slot?.optString("url")?.takeIf { it.isNotBlank() } ?: c.baseUrl else c.baseUrl,
+            liveApiKey = carriedLiveKey, liveBaseUrl = carriedLiveUrl,
+        )
+    }
+
+    /** Preview local saved settings only. Never fetch model lists, keys, or call a provider. */
+    fun previewProvider(to: Provider): AssistantConfig = synchronized(this) { withProvider(_config.value, to, savedSlots()) }
+
+    fun switchProvider(to: Provider) = synchronized(this) {
         val c = _config.value
-        if (id != null) {
-            val before = if (c.provider == Provider.AGENT) c.beforeAgent else c.provider
-            switchProvider(Provider.AGENT)
-            update { it.copy(agent = id, agentName = name, beforeAgent = before) }
-        } else if (c.provider == Provider.AGENT) {
-            switchProvider(c.beforeAgent ?: Provider.CLAUDE)
-            update { it.copy(agent = "", agentName = "", beforeAgent = null) }
+        if (c.provider == to) return@synchronized
+        val slots = savedSlots()
+        saveSlot(slots, c)
+        prefs.edit().putString(SLOTS, slots.toString()).apply()
+        update { withProvider(it, to, slots) }
+    }
+
+    /** Quick choices never inherit an automatic fallback. Re-enable one explicitly in normal settings. */
+    fun selectQuickProvider(to: Provider, phoneModel: String? = null, phoneReady: Boolean = false,
+                            expected: AssistantConfig? = null): Boolean = synchronized(this) {
+        val c = _config.value
+        val next = withProvider(c, to, savedSlots()).let { if (to == Provider.PHONE && phoneModel != null) it.copy(onPhone = phoneModel) else it }
+        if (to == Provider.AGENT || (to == Provider.PHONE && !phoneReady) || !quickConfigured(next) || !allows(next.service) ||
+            expected?.let { it != next } == true) return@synchronized false
+        val slots = savedSlots()
+        if (c.provider != to) {
+            saveSlot(slots, c)
+            prefs.edit().putString(SLOTS, slots.toString()).apply()
         }
+        update { next.copy(withoutInternet = false) }
+        true
+    }
+
+    /** Has the exact agent answer, in one persisted and published config rather than a stale intermediate AGENT. */
+    fun answerWith(id: String?, name: String = "", quick: Boolean = false): Boolean = synchronized(this) {
+        val c = _config.value
+        if (id == null && c.provider != Provider.AGENT) return@synchronized false
+        val to = if (id != null) Provider.AGENT else c.beforeAgent ?: Provider.CLAUDE
+        val slots = savedSlots()
+        val next = withProvider(c, to, slots).let {
+            if (id != null) it.copy(agent = id, agentName = name, beforeAgent = if (c.provider == Provider.AGENT) c.beforeAgent else c.provider)
+            else it.copy(agent = "", agentName = "", beforeAgent = null)
+        }
+        if (quick && (!next.hasModel || !allows(next.service))) return@synchronized false
+        if (c.provider != to) { saveSlot(slots, c); prefs.edit().putString(SLOTS, slots.toString()).apply() }
+        update { if (quick) next.copy(withoutInternet = false) else next }
+        true
     }
 
     /** Another Live AI provider (or null for the main text model), keeping each provider's key, model and voice. */
@@ -305,7 +366,7 @@ class AssistantConfigStore(private val prefs: Prefs) {
     fun exportSlots(): JSONObject {
         val slots = runCatching { JSONObject(prefs.getString(SLOTS, null) ?: "{}") }.getOrDefault(JSONObject())
         val c = _config.value
-        slots.put(c.provider.name, JSONObject().put("key", c.apiKey).put("model", c.model).put("lines", c.linesModel))
+        saveSlot(slots, c)
         return slots
     }
 
@@ -320,7 +381,8 @@ class AssistantConfigStore(private val prefs: Prefs) {
                 JSONObject()
                     .put("key", o.optString("key"))
                     .put("model", o.optString("model"))
-                    .put("lines", o.optString("lines")),
+                    .put("lines", o.optString("lines"))
+                    .apply { if (name == Provider.OPENAI_COMPATIBLE.name && o.has("url")) put("url", o.optString("url")) },
             )
         }
         prefs.edit().putString(SLOTS, slots.toString()).apply()
@@ -357,12 +419,14 @@ class AssistantConfigStore(private val prefs: Prefs) {
         prefs.edit().putString(LIVE_SLOTS, slots.toString()).apply()
     }
 
-    fun update(change: (AssistantConfig) -> AssistantConfig) {
+    fun update(change: (AssistantConfig) -> AssistantConfig) = synchronized(this) {
         val before = _config.value
-        val next = change(before)
-        // Turned on again, search and audio are tried again with every model.
+        val changed = change(before).withLastingSpeech()
+        val next = changed.copy(routeEpoch = if (sameAnswerDestination(before, changed)) before.routeEpoch else Uuid.random().toString())
+        // Turned on again, search, audio and the faster tier are tried again with every model.
         if (next.webSearch && !before.webSearch && _noSearch.value.isNotEmpty()) setNoSearch(emptySet())
         if (next.audioInput && !before.audioInput && _noAudio.value.isNotEmpty()) setNoAudio(emptySet())
+        if ((next.fastFor - before.fastFor).isNotEmpty() && _noFast.value.isNotEmpty()) setNoFast(emptySet())
         // What a server took holds for the address and models it was found with.
         val moved = next.provider != before.provider || next.baseUrl != before.baseUrl || next.model != before.model ||
             next.linesModel != before.linesModel
@@ -370,12 +434,14 @@ class AssistantConfigStore(private val prefs: Prefs) {
             .apply { if (moved) remove(FIELDS) }
             .putBoolean("enabled", next.enabled)
             .putString("provider", next.provider.name)
+            .putString("route_epoch", next.routeEpoch)
             .putString("api_key", next.apiKey)
             .putString("model", next.model)
             .putString("lines_model", next.linesModel)
             .putString("base_url", next.baseUrl)
             .putBoolean("web_search", next.webSearch)
             .putBoolean("audio_input", next.audioInput)
+            .putStringSet("fast_for", next.fastFor.map { it.name }.toSet())
             .putBoolean("vision", next.vision)
             .putBoolean("always_photo", next.alwaysPhoto)
             .putBoolean("voice_photos", next.voicePhotos)
@@ -395,7 +461,7 @@ class AssistantConfigStore(private val prefs: Prefs) {
             .putInt("memory_minutes", next.memoryMinutes)
             .putInt("answer_wait_s", next.answerWaitSeconds)
             .putString("chatgpt", next.chatGpt)
-            .putString("muse", next.muse)
+            .putString("muse", next.muse).putBoolean("muse_one_chat", next.museOneChat)
             .putString("agent", next.agent).putString("agentName", next.agentName).putString("beforeAgent", next.beforeAgent?.name)
             .putString("onPhone", next.onPhone).putBoolean("withoutInternet", next.withoutInternet)
             .putString("live_provider", next.liveProvider?.name.orEmpty())
@@ -405,6 +471,7 @@ class AssistantConfigStore(private val prefs: Prefs) {
             .putString("live_voice", next.liveVoice)
             .putBoolean("live_web_search", next.liveWebSearch)
             .putBoolean("live_ready_sound", next.liveReadySound)
+            .putBoolean("live_voice_only_look", next.liveVoiceOnlyLook)
             .apply()
         _config.value = next
     }
@@ -421,6 +488,9 @@ class AssistantConfigStore(private val prefs: Prefs) {
         val liveProvider = if (rawLiveProvider == Provider.OPENAI_COMPATIBLE) Provider.at(liveBaseUrl)?.takeIf { it.live } ?: rawLiveProvider else rawLiveProvider
         return AssistantConfig(
             enabled = prefs.getBoolean("enabled", d.enabled),
+            routeEpoch = prefs.getString("route_epoch", null).orEmpty().ifBlank {
+                Uuid.random().toString().also { prefs.edit().putString("route_epoch", it).apply() }
+            },
             // A known service's address typed in by hand is that service's preset.
             provider = if (provider == Provider.OPENAI_COMPATIBLE) Provider.at(baseUrl) ?: provider else provider,
             apiKey = prefs.getString("api_key", d.apiKey).orEmpty(),
@@ -429,6 +499,7 @@ class AssistantConfigStore(private val prefs: Prefs) {
             baseUrl = baseUrl,
             webSearch = prefs.getBoolean("web_search", d.webSearch),
             audioInput = prefs.getBoolean("audio_input", d.audioInput),
+            fastFor = providersOf(prefs.getStringSet("fast_for", null).orEmpty()),
             vision = prefs.getBoolean("vision", d.vision),
             alwaysPhoto = prefs.getBoolean("always_photo", d.alwaysPhoto),
             voicePhotos = prefs.getBoolean("voice_photos", d.voicePhotos),
@@ -451,6 +522,7 @@ class AssistantConfigStore(private val prefs: Prefs) {
             answerWaitSeconds = prefs.getInt("answer_wait_s", d.answerWaitSeconds),
             chatGpt = prefs.getString("chatgpt", d.chatGpt).orEmpty(),
             muse = prefs.getString("muse", d.muse).orEmpty(),
+            museOneChat = prefs.getBoolean("muse_one_chat", d.museOneChat),
             agent = prefs.getString("agent", d.agent).orEmpty(),
             agentName = prefs.getString("agentName", d.agentName).orEmpty(),
             beforeAgent = prefs.getString("beforeAgent", null)?.let { name -> Provider.entries.firstOrNull { it.name == name } },
@@ -464,7 +536,8 @@ class AssistantConfigStore(private val prefs: Prefs) {
             // One switch was for both before.
             liveWebSearch = prefs.getBoolean("live_web_search", prefs.getBoolean("web_search", d.liveWebSearch)),
             liveReadySound = prefs.getBoolean("live_ready_sound", d.liveReadySound),
-        )
+            liveVoiceOnlyLook = prefs.getBoolean("live_voice_only_look", d.liveVoiceOnlyLook),
+        ).withLastingSpeech()
     }
 
     private companion object {
@@ -472,6 +545,7 @@ class AssistantConfigStore(private val prefs: Prefs) {
         const val SESSION_VOICES = "session_voices"
         const val NO_SEARCH = "no_search"
         const val NO_AUDIO = "no_audio"
+        const val NO_FAST = "no_fast"
         const val SLOTS = "provider_slots"
         const val LIVE_SLOTS = "live_provider_slots"
         const val ALLOWED = "ai_allowed"

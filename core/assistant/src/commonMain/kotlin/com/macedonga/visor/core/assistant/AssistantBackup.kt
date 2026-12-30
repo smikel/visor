@@ -18,12 +18,14 @@ fun AssistantConfigStore.toBackup(includeKeys: Boolean): JSONObject {
         .put("alwaysPhoto", a.alwaysPhoto).put("voicePhotos", a.voicePhotos).put("glassesVoice", a.tts == TtsPath.GLASSES)
         .put("quietAfterActions", a.quietAfterActions).put("lowVision", a.lowVision).put("speechLanguage", a.speechLanguage)
         .put("instructions", a.instructions).put("withheld", JSONArray(a.withheld.map { it.name })).put("memoryMinutes", a.memoryMinutes)
-        .put("answerWaitSeconds", a.answerWaitSeconds)
+        .put("answerWaitSeconds", a.answerWaitSeconds).put("fastFor", JSONArray(a.fastFor.map { it.name }))
         // The speech service's and Live AI's keys stay out unless explicitly encrypted, like the model's.
         .put("tts", a.tts.name).put("ttsBaseUrl", a.ttsBaseUrl).put("ttsModel", a.ttsModel).put("ttsVoice", a.ttsVoice)
         .put("liveProvider", a.liveProvider?.name.orEmpty()).put("liveBaseUrl", a.liveBaseUrl)
         .put("liveModel", a.liveModel).put("liveVoice", a.liveVoice).put("liveWebSearch", a.liveWebSearch)
         .put("liveReadySound", a.liveReadySound)
+        .put("museOneChat", a.museOneChat)
+        .put("liveVoiceOnlyLook", a.liveVoiceOnlyLook)
         .put("phraseBaseUrl", a.phraseBaseUrl).put("phraseModel", a.phraseModel)
     if (includeKeys) {
         assistantJson
@@ -52,6 +54,8 @@ fun AssistantConfigStore.restoreBackup(o: JSONObject, encrypted: Boolean) {
             webSearch = o.optBoolean("webSearch", it.webSearch),
             liveWebSearch = o.optBoolean("liveWebSearch", o.optBoolean("webSearch", it.liveWebSearch)),
             liveReadySound = o.optBoolean("liveReadySound", it.liveReadySound),
+            museOneChat = o.optBoolean("museOneChat", it.museOneChat),
+            liveVoiceOnlyLook = o.optBoolean("liveVoiceOnlyLook", it.liveVoiceOnlyLook),
             audioInput = o.optBoolean("audioInput", it.audioInput),
             vision = o.optBoolean("vision", it.vision),
             alwaysPhoto = o.optBoolean("alwaysPhoto", it.alwaysPhoto),
@@ -73,6 +77,7 @@ fun AssistantConfigStore.restoreBackup(o: JSONObject, encrypted: Boolean) {
             withheld = o.optJSONArray("withheld")?.let { a -> phoneDataOf(a.strings()) } ?: it.withheld,
             memoryMinutes = o.optInt("memoryMinutes", it.memoryMinutes),
             answerWaitSeconds = o.optInt("answerWaitSeconds", it.answerWaitSeconds),
+            fastFor = o.optJSONArray("fastFor")?.let { a -> providersOf(a.strings()) } ?: it.fastFor,
             chatGpt = if (encrypted && o.has("chatGpt")) o.optString("chatGpt", it.chatGpt) else it.chatGpt,
             liveProvider = if (o.has("liveProvider")) {
                 o.optString("liveProvider").takeIf { s -> s.isNotEmpty() }

@@ -106,6 +106,8 @@
     <string name="details_length">Length</string>
     <string name="details_size">Size</string>
     <string name="details_name">Name</string>
+    <string name="details_share_sound">Share sound</string>
+    <string name="details_sound_failed">Could not get the sound</string>
     <string name="details_where">Where</string>
     <string name="details_model">Model</string>
     <string name="details_exposure">Exposure</string>
@@ -277,6 +279,9 @@
     <string name="voice_tone_midhigh_cheerful">Medium-high, cheerful</string>
     <string name="voice_tone_medium_neutral">Medium, neutral</string>
     <string name="voice_tone_medium_warm">Medium, warm</string>
+    <string name="voice_tone_medium_gentle">Medium, gentle</string>
+    <string name="voice_tone_warm_cheerful">Warm, cheerful</string>
+    <string name="voice_tone_bright">Bright</string>
     <string name="voice_tone_medium_soft_narrative">Medium, soft, narrative</string>
     <string name="voice_tone_mid_clear">Midrange, clear</string>
     <string name="voice_tone_mid_direct">Midrange, direct</string>
@@ -368,6 +373,9 @@
     <string name="meta_ai_set_up">Set up the model</string>
     <string name="meta_ai_copy">Copy</string>
     <string name="meta_ai_share">Share</string>
+    <string name="meta_ai_share_text">Share text</string>
+    <string name="meta_ai_share_sound">Share recording</string>
+    <string name="meta_ai_share_sound_failed">Could not share the recording</string>
     <string name="meta_ai_again">Ask again</string>
     <string name="meta_ai_continue">Continue this conversation</string>
     <string name="meta_ai_delete">Delete</string>
@@ -706,12 +714,14 @@
     <string name="ai_chatgpt_other_sub">If ChatGPT\'s page shows an error, or to switch account or workspace</string>
     <string name="ai_provider_muse_sub">With your Meta login</string>
     <string name="ai_muse_account">Your Muse</string>
+    <string name="ai_muse_one_chat">One chat with Muse</string>
     <string name="ai_muse_none">This Meta account has no Muse</string>
     <string name="ai_muse_removed">Visor was removed in the Muse app</string>
     <string name="ai_muse_login_ended">Log in to Meta to use your Muse</string>
     <string name="ai_muse_failed">Not connected: %1$s</string>
     <string name="ai_web_unavailable">This model can\'t search the web</string>
     <string name="ai_audio_unavailable">This model can\'t take audio</string>
+    <string name="ai_fast_unavailable">This model can\'t answer faster</string>
     <string name="ai_key_checking">Asking the provider…</string>
     <plurals name="ai_key_works">
         <item quantity="one">Works · %d model</item>
@@ -721,6 +731,7 @@
     <string name="ai_key_failed">Could not reach the provider: %1$s</string>
     <string name="ai_paste">Paste</string>
     <string name="ai_model">Model</string>
+    <string name="ai_fast">Faster answers, higher price</string>
     <string name="ai_default_model">Default (%1$s)</string>
     <string name="ai_other_model">Enter a model ID…</string>
     <string name="ai_other_voice">Enter a voice ID…</string>
@@ -1389,6 +1400,7 @@
     <string name="import_alone_by_hand">Import once by hand first</string>
     <string name="import_alone_same_wifi">Needs the phone and the glasses on the same Wi-Fi</string>
     <string name="ai_live_sound">Sound when ready to listen</string>
+    <string name="ai_live_voice_only_look">Look when asked in voice only</string>
     <string name="hold_to_app">Send to another app</string>
     <string name="hold_intent">Android intent</string>
     <string name="ai_maps">Map app for directions</string>

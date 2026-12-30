@@ -103,6 +103,8 @@
     <string name="details_length">时长</string>
     <string name="details_size">大小</string>
     <string name="details_name">名称</string>
+    <string name="details_share_sound">分享声音</string>
+    <string name="details_sound_failed">无法获取声音</string>
     <string name="details_where">位置</string>
     <string name="details_model">型号</string>
     <string name="details_exposure">曝光</string>
@@ -271,6 +273,9 @@
     <string name="voice_tone_midhigh_cheerful">中高，欢快</string>
     <string name="voice_tone_medium_neutral">中，平实</string>
     <string name="voice_tone_medium_warm">中，温暖</string>
+    <string name="voice_tone_medium_gentle">中，柔和</string>
+    <string name="voice_tone_warm_cheerful">温暖，欢快</string>
+    <string name="voice_tone_bright">明亮</string>
     <string name="voice_tone_medium_soft_narrative">中，柔和，叙事</string>
     <string name="voice_tone_mid_clear">中音，清晰</string>
     <string name="voice_tone_mid_direct">中音，干脆</string>
@@ -361,6 +366,9 @@
     <string name="meta_ai_set_up">设置模型</string>
     <string name="meta_ai_copy">复制</string>
     <string name="meta_ai_share">分享</string>
+    <string name="meta_ai_share_text">分享文字</string>
+    <string name="meta_ai_share_sound">分享录音</string>
+    <string name="meta_ai_share_sound_failed">无法分享录音</string>
     <string name="meta_ai_again">重新提问</string>
     <string name="meta_ai_continue">继续这段对话</string>
     <string name="meta_ai_delete">删除</string>
@@ -682,12 +690,14 @@
     <string name="ai_chatgpt_other_sub">ChatGPT 页面显示错误时，或需要切换账号或工作空间时使用</string>
     <string name="ai_provider_muse_sub">使用你的 Meta 登录</string>
     <string name="ai_muse_account">你的 Muse</string>
+    <string name="ai_muse_one_chat">与 Muse 只用一个对话</string>
     <string name="ai_muse_none">此 Meta 账号没有 Muse</string>
     <string name="ai_muse_removed">Visor 已在 Muse 应用中被移除</string>
     <string name="ai_muse_login_ended">登录 Meta 以使用你的 Muse</string>
     <string name="ai_muse_failed">未连接：%1$s</string>
     <string name="ai_web_unavailable">此模型无法搜索网页</string>
     <string name="ai_audio_unavailable">此模型不支持音频输入</string>
+    <string name="ai_fast_unavailable">此模型无法更快地回答</string>
     <string name="ai_key_checking">正在向服务商验证…</string>
     <plurals name="ai_key_works">
         <item quantity="other">可用 · %d 个模型</item>
@@ -696,6 +706,7 @@
     <string name="ai_key_failed">无法连接到服务商：%1$s</string>
     <string name="ai_paste">粘贴</string>
     <string name="ai_model">模型</string>
+    <string name="ai_fast">回答更快，价格更高</string>
     <string name="ai_default_model">默认（%1$s）</string>
     <string name="ai_other_model">输入模型 ID…</string>
     <string name="ai_other_voice">输入语音 ID…</string>
@@ -1334,6 +1345,7 @@
     <string name="import_alone_by_hand">请先手动导入一次</string>
     <string name="import_alone_same_wifi">手机和眼镜需要连接同一 Wi-Fi</string>
     <string name="ai_live_sound">准备好聆听时播放提示音</string>
+    <string name="ai_live_voice_only_look">仅语音时按要求查看</string>
     <string name="hold_to_app">发送给其他应用</string>
     <string name="hold_intent">Android intent</string>
     <string name="ai_maps">路线使用的地图应用</string>

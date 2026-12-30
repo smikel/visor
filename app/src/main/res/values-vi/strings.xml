@@ -99,6 +99,8 @@
     <string name="details_length">Thời lượng</string>
     <string name="details_size">Dung lượng</string>
     <string name="details_name">Tên</string>
+    <string name="details_share_sound">Chia sẻ âm thanh</string>
+    <string name="details_sound_failed">Không lấy được âm thanh</string>
     <string name="details_where">Vị trí</string>
     <string name="details_model">Kiểu máy</string>
     <string name="details_exposure">Phơi sáng</string>
@@ -268,6 +270,9 @@
     <string name="voice_tone_midhigh_cheerful">Trung bình cao, vui tươi</string>
     <string name="voice_tone_medium_neutral">Trung bình, trung tính</string>
     <string name="voice_tone_medium_warm">Trung bình, ấm áp</string>
+    <string name="voice_tone_medium_gentle">Trung bình, dịu dàng</string>
+    <string name="voice_tone_warm_cheerful">Ấm áp, vui tươi</string>
+    <string name="voice_tone_bright">Tươi sáng</string>
     <string name="voice_tone_medium_soft_narrative">Trung bình, nhẹ nhàng, kể chuyện</string>
     <string name="voice_tone_mid_clear">Tầm trung, rõ</string>
     <string name="voice_tone_mid_direct">Tầm trung, thẳng thắn</string>
@@ -359,6 +364,9 @@
     <string name="meta_ai_set_up">Thiết lập mô hình</string>
     <string name="meta_ai_copy">Sao chép</string>
     <string name="meta_ai_share">Chia sẻ</string>
+    <string name="meta_ai_share_text">Chia sẻ văn bản</string>
+    <string name="meta_ai_share_sound">Chia sẻ bản ghi âm</string>
+    <string name="meta_ai_share_sound_failed">Không chia sẻ được bản ghi âm</string>
     <string name="meta_ai_again">Hỏi lại</string>
     <string name="meta_ai_continue">Tiếp tục cuộc trò chuyện này</string>
     <string name="meta_ai_delete">Xóa</string>
@@ -681,12 +689,14 @@
     <string name="ai_chatgpt_other_sub">Nếu trang ChatGPT báo lỗi, hoặc để đổi tài khoản hay không gian làm việc</string>
     <string name="ai_provider_muse_sub">Bằng đăng nhập Meta của bạn</string>
     <string name="ai_muse_account">Muse của bạn</string>
+    <string name="ai_muse_one_chat">Một cuộc trò chuyện với Muse</string>
     <string name="ai_muse_none">Tài khoản Meta này không có Muse</string>
     <string name="ai_muse_removed">Visor đã bị xóa trong ứng dụng Muse</string>
     <string name="ai_muse_login_ended">Đăng nhập Meta để dùng Muse của bạn</string>
     <string name="ai_muse_failed">Chưa kết nối: %1$s</string>
     <string name="ai_web_unavailable">Mô hình này không tìm kiếm web được</string>
     <string name="ai_audio_unavailable">Mô hình này không nhận âm thanh được</string>
+    <string name="ai_fast_unavailable">Mô hình này không trả lời nhanh hơn được</string>
     <string name="ai_key_checking">Đang hỏi nhà cung cấp…</string>
     <plurals name="ai_key_works">
         <item quantity="other">Dùng được · %d mô hình</item>
@@ -695,6 +705,7 @@
     <string name="ai_key_failed">Không kết nối được nhà cung cấp: %1$s</string>
     <string name="ai_paste">Dán</string>
     <string name="ai_model">Mô hình</string>
+    <string name="ai_fast">Trả lời nhanh hơn, giá cao hơn</string>
     <string name="ai_default_model">Mặc định (%1$s)</string>
     <string name="ai_other_model">Nhập ID mô hình…</string>
     <string name="ai_other_voice">Nhập ID giọng…</string>
@@ -1337,6 +1348,7 @@
     <string name="import_alone_by_hand">Hãy nhập thủ công một lần trước</string>
     <string name="import_alone_same_wifi">Điện thoại và kính phải dùng chung Wi-Fi</string>
     <string name="ai_live_sound">Âm thanh khi sẵn sàng nghe</string>
+    <string name="ai_live_voice_only_look">Nhìn khi được yêu cầu ở chế độ chỉ giọng nói</string>
     <string name="hold_to_app">Gửi tới ứng dụng khác</string>
     <string name="hold_intent">Intent Android</string>
     <string name="ai_maps">Ứng dụng bản đồ để chỉ đường</string>

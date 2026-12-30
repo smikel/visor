@@ -117,6 +117,8 @@
     <string name="details_length">Длительность</string>
     <string name="details_size">Размер</string>
     <string name="details_name">Название</string>
+    <string name="details_share_sound">Поделиться звуком</string>
+    <string name="details_sound_failed">Не удалось получить звук</string>
     <string name="details_where">Место</string>
     <string name="details_model">Модель</string>
     <string name="details_exposure">Экспозиция</string>
@@ -290,6 +292,9 @@
     <string name="voice_tone_midhigh_cheerful">Выше среднего, весёлый</string>
     <string name="voice_tone_medium_neutral">Средний, нейтральный</string>
     <string name="voice_tone_medium_warm">Средний, тёплый</string>
+    <string name="voice_tone_medium_gentle">Средний, нежный</string>
+    <string name="voice_tone_warm_cheerful">Тёплый, весёлый</string>
+    <string name="voice_tone_bright">Звонкий</string>
     <string name="voice_tone_medium_soft_narrative">Средний, мягкий, повествовательный</string>
     <string name="voice_tone_mid_clear">Средний, чистый</string>
     <string name="voice_tone_mid_direct">Средний, прямой</string>
@@ -381,6 +386,9 @@
     <string name="meta_ai_set_up">Настроить модель</string>
     <string name="meta_ai_copy">Копировать</string>
     <string name="meta_ai_share">Поделиться</string>
+    <string name="meta_ai_share_text">Поделиться текстом</string>
+    <string name="meta_ai_share_sound">Поделиться записью</string>
+    <string name="meta_ai_share_sound_failed">Не удалось поделиться записью</string>
     <string name="meta_ai_again">Спросить снова</string>
     <string name="meta_ai_continue">Продолжить этот разговор</string>
     <string name="meta_ai_delete">Удалить</string>
@@ -732,12 +740,14 @@
     <string name="ai_chatgpt_other_sub">Если страница ChatGPT показывает ошибку или нужно сменить аккаунт либо рабочее пространство</string>
     <string name="ai_provider_muse_sub">Через ваш вход в Meta</string>
     <string name="ai_muse_account">Ваш Muse</string>
+    <string name="ai_muse_one_chat">Один чат с Muse</string>
     <string name="ai_muse_none">В этом аккаунте Meta нет Muse</string>
     <string name="ai_muse_removed">Visor удалён в приложении Muse</string>
     <string name="ai_muse_login_ended">Войдите в Meta, чтобы пользоваться своим Muse</string>
     <string name="ai_muse_failed">Нет подключения: %1$s</string>
     <string name="ai_web_unavailable">Эта модель не умеет искать в интернете</string>
     <string name="ai_audio_unavailable">Эта модель не принимает аудио</string>
+    <string name="ai_fast_unavailable">Эта модель не умеет отвечать быстрее</string>
     <string name="ai_key_checking">Спрашиваем у провайдера…</string>
     <plurals name="ai_key_works">
         <item quantity="one">Работает · %d модель</item>
@@ -749,6 +759,7 @@
     <string name="ai_key_failed">Не удалось связаться с провайдером: %1$s</string>
     <string name="ai_paste">Вставить</string>
     <string name="ai_model">Модель</string>
+    <string name="ai_fast">Ответы быстрее, цена выше</string>
     <string name="ai_default_model">По умолчанию (%1$s)</string>
     <string name="ai_other_model">Ввести ID модели…</string>
     <string name="ai_other_voice">Ввести ID голоса…</string>
@@ -1432,6 +1443,7 @@
     <string name="import_alone_by_hand">Сначала импортируйте один раз вручную</string>
     <string name="import_alone_same_wifi">Телефон и очки должны быть в одной сети Wi-Fi</string>
     <string name="ai_live_sound">Звук, когда можно говорить</string>
+    <string name="ai_live_voice_only_look">Смотреть по просьбе в режиме «только голос»</string>
     <string name="hold_to_app">Отправить другому приложению</string>
     <string name="hold_intent">Android intent</string>
     <string name="ai_maps">Приложение карт для маршрутов</string>

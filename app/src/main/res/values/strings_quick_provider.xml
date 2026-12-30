@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="quick_title">Switch AI</string>
+    <string name="quick_on_phone">On this phone</string>
+    <string name="quick_offline">On-device · no internet for this model</string>
+    <string name="quick_online">Online / server</string>
+    <string name="quick_custom_server">Custom server</string>
+    <string name="quick_unavailable">Unavailable — model or connection needs setup</string>
+    <string name="quick_permissions">Permission required — open AI settings</string>
+    <string name="quick_set_up">AI settings</string>
+    <string name="quick_priority">Paid priority enabled in settings</string>
+    <string name="quick_default_model">Provider default</string>
+    <string name="quick_active">Main AI: %1$s ▾</string>
+    <string name="quick_current">Current</string>
+    <string name="quick_intro">Choose an existing model or connected agent. New credentials and permissions are configured in AI settings.</string>
+    <string name="quick_switch_to">Switch to %1$s?</string>
+    <string name="quick_switch">Switch AI</string>
+    <string name="quick_confirm_offline">Start a fresh local conversation. The phone model handles new questions with no automatic cloud fallback.</string>
+    <string name="quick_confirm_online">Start a fresh Visor conversation. Switches the main question-answering AI only. New questions may use its existing assistant settings; separately configured Live AI, speech and custom wake routes remain in settings. A paired agent or Muse can have its own server-side history. No question is sent just by switching.</string>
+    <string name="quick_changed">The chosen setup changed or is unavailable. Nothing was sent; choose again.</string>
+</resources>

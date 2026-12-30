@@ -4,6 +4,7 @@ import android.content.Context
 import com.macedonga.visor.R
 import com.macedonga.visor.core.assistant.AssistantConfig
 import com.macedonga.visor.core.assistant.AssistantConfigStore
+import com.macedonga.visor.core.assistant.Provider
 import com.macedonga.visor.core.assistant.TtsPath
 import com.macedonga.visor.core.media.LiveSettingsStore
 import com.macedonga.visor.core.settings.GlassesSettings
@@ -171,6 +172,10 @@ class VisorToggles @Inject constructor(
             assistant.config.on { it.audioInput }, { on -> assistant.update { it.copy(audioInput = on) } },
         ),
         VisorToggle(
+            "fast", R.string.ai_fast, null, Topic.META_AI,
+            assistant.config.on { it.fast }, { on -> assistant.update { it.withFast(on) } },
+        ),
+        VisorToggle(
             "vision", R.string.ai_vision, null, Topic.META_AI,
             assistant.config.on { it.vision }, { on -> assistant.update { it.copy(vision = on) } },
         ),
@@ -196,6 +201,10 @@ class VisorToggles @Inject constructor(
             assistant.config.on { it.lowVision }, { on -> assistant.update { it.copy(lowVision = on) } },
         ),
         VisorToggle(
+            "muse_one_chat", R.string.ai_muse_one_chat, null, Topic.META_AI,
+            assistant.config.on { it.museOneChat }, { on -> assistant.update { it.copy(museOneChat = on) } },
+        ),
+        VisorToggle(
             "web", R.string.ai_web, null, Topic.META_AI,
             assistant.config.on { it.webSearch }, { on -> assistant.update { it.copy(webSearch = on) } },
         ),
@@ -215,7 +224,9 @@ class VisorToggles @Inject constructor(
     private fun unofferedOf(c: AssistantConfig): Set<String> = buildSet {
         if (c.provider.search == null) add("web")
         if (!c.provider.audio) add("audio_input")
+        if (!c.provider.fast) add("fast")
         if (!c.vision) add("always_photo")
+        if (c.provider != Provider.MUSE || c.muse.isEmpty()) add("muse_one_chat")
     }
 
     fun byId(id: String): VisorToggle? = all.firstOrNull { it.id == id }

@@ -227,6 +227,13 @@ class Assistant(
         }
     }
 
+    /** Has the glasses say who rings on the phone's line, for the call they know as [id]. False when it could not be sent. */
+    suspend fun announceCall(id: String, name: String, number: String, known: Boolean): Boolean {
+        val l = link ?: return false
+        val m0 = l.m0 ?: return false
+        return runCatching { sendNetEvent(l, m0, netEvent(EV_PREDEFINED_INTENT_REQUEST, incomingCall(id, name, number, known))) }.isSuccess
+    }
+
     /** Sends the glasses' assistant every new list of [timers], once it is registered: it rings from that list. */
     fun takeTimersFrom(timers: Timers) {
         scope.launch {
@@ -369,7 +376,7 @@ class Assistant(
                                 .onFailure { return@launch say("The follow-up did not reach the glasses: ${it.message}") }
                             if (!stillCurrent()) return@launch
                             l.claimed.add(sub)
-                            answer(l, sub, if (audio != null) "" else text, Visual.NONE, audio = audio, fallbackTranscript = text, currentMic = ::stillCurrent)
+                            appOrAnswer(l, sub, text, Visual.NONE, audio = audio, currentMic = ::stillCurrent)
                         }
                         // Nothing came from the glasses: the whole question was left to the server. Their own
                         // transcript comes only after their stream ends, so wait for that, and never answer the wake word.
@@ -387,7 +394,7 @@ class Assistant(
                             val audio = if (wantAudio()) turnEars.wav() else null
                             l.words.remove(micInteraction)
                             say("Heard ${question.length} characters myself: the glasses left this question to the server, answered as $turn")
-                            answer(l, turn, if (audio != null) "" else question, Visual.NONE, audio = audio, fallbackTranscript = question, currentMic = ::stillCurrent)
+                            appOrAnswer(l, turn, question, Visual.NONE, audio = audio, currentMic = ::stillCurrent)
                         }
                     }
                 }
@@ -425,7 +432,7 @@ class Assistant(
             val question = asked()
             l.words.remove(micInteraction)
             say("Sending ${audio.size / 1000} KB of audio: the glasses left this question to the server, answered as $turn")
-            answer(l, turn, "", Visual.NONE, audio = audio, fallbackTranscript = question, currentMic = ::stillCurrent)
+            appOrAnswer(l, turn, question, Visual.NONE, audio = audio, currentMic = ::stillCurrent)
         }
     }
 
@@ -1259,6 +1266,7 @@ class Assistant(
                 pending?.saw("ev74")
                 say("The glasses took the photo: ${describe(event.body)}")
             }
+            EV_ICA_TRANSPORT_ACK -> say("The glasses on the call announcement: ${describe(event.body)}")
             CustomWakeWord.EV_RESULT -> wakeWord.onResult(runCatching { Thrift.loads(event.body) }.getOrDefault(emptyMap()))
             // ev387 acknowledges a tool call; ev396 is the tool registry sync sent at connect: nothing to answer.
             EV_MCP_REQUEST_ACK, EV_CARBON_CROSS_SURFACE -> Unit
@@ -1587,7 +1595,10 @@ class Assistant(
                 val audio = turnEars?.wav()
                 if (audio != null) {
                     say("Sending ${audio.size / 1000} KB of audio to the model")
-                    answer(l, interaction, "", visual, glasses, audio = audio, fallbackTranscript = transcript, currentMic = ::stillCurrent)
+                    // Of a language the glasses do not hear, only the phone's words can hold an app's phrase.
+                    val phones = l.foreign || (store.config.value.speechLanguage.isNotEmpty() && chosenLocale() == null)
+                    val said = if (phones) l.words[mic]?.joinToString(" ")?.trim().orEmpty() else transcript
+                    appOrAnswer(l, interaction, transcript, visual, glasses, audio, said, intent, currentMic = ::stillCurrent)
                 } else if (!l.foreign) {
                     say("No microphone audio came for $interaction; answering from transcript")
                     if (stillCurrent() && !doneWithoutModel(intent)) dispatch(l, interaction, transcript, intent, slots, visual, body, glasses, currentMic = ::stillCurrent)
@@ -1625,7 +1636,7 @@ class Assistant(
                 l.heard.remove(mic)
                 l.words.remove(mic)
                 if (own.isNullOrEmpty()) say("The phone heard nothing; answering the glasses' words") else say("Heard ${own.length} characters myself")
-                answer(l, interaction, own?.takeIf { it.isNotEmpty() } ?: transcript, visual, currentMic = ::stillCurrent)
+                appOrAnswer(l, interaction, own?.takeIf { it.isNotEmpty() } ?: transcript, visual, currentMic = ::stillCurrent)
             }
             return
         }
@@ -1716,13 +1727,25 @@ class Assistant(
             }
             // Left to the server by the glasses: the phone's player does them at once.
             phone != null && intent in MEDIA_CONTROLS -> scope.launch { if (current()) mediaControl(phone, l, interaction, transcript, MEDIA_CONTROLS.getValue(intent)) }
-            else -> {
-                // A question that names an app goes to the app, not the model. A partner turn keeps Meta's own flow.
-                val claim = if (interaction in l.partnerTurns) null else apps.claim(transcript)
-                if (claim != null) scope.launch { if (current()) appAnswer(l, interaction, transcript, intent, claim) }
-                else scope.launch { if (current()) answer(l, interaction, transcript, visual, glasses, currentMic = currentMic) }
-            }
+            else -> scope.launch { if (current()) appOrAnswer(l, interaction, transcript, visual, glasses, intent = intent, currentMic = currentMic) }
         }
+    }
+
+    /**
+     * A question that names an app goes to the app, not the model. A partner turn keeps Meta's own flow. [said] is the
+     * wearer's words where they are not [question]. With [audio], the model hears that instead of reading [question].
+     */
+    private suspend fun appOrAnswer(
+        l: Link, interaction: String, question: String, visual: Visual, glasses: GlassesToolbox? = null, audio: ByteArray? = null,
+        said: String = question, intent: String = "", currentMic: (() -> Boolean)? = null,
+    ) {
+        fun current() = link === l && currentMic?.invoke() != false
+        if (!current()) return
+        val local = l.localAtStart || store.config.value.localOnly
+        val claim = if (local || said.isEmpty() || interaction in l.partnerTurns) null else apps.claim(said)
+        if (!current()) return
+        if (claim != null && !l.localAtStart && !store.config.value.localOnly) appAnswer(l, interaction, said, intent, claim)
+        else answer(l, interaction, if (audio != null && !local) "" else question, visual, glasses, audio = audio.takeUnless { local }, fallbackTranscript = if (audio != null) question else "", currentMic = currentMic)
     }
 
     /** [claim]'s app answers the question, in the glasses' voice; when it does not in time, the wearer hears so. */
@@ -2210,29 +2233,43 @@ class Assistant(
      * One that never answers is not followed by a second wait.
      */
     private suspend fun startLiveModelSession(locale: Locale, onFailed: () -> Unit): LiveSession? {
-        val c = store.config.value.let { if (liveAi.voiceOnly) it.copy(vision = false) else it }
+        val base = store.config.value
+        val onDemandCamera = liveAi.voiceOnly && base.vision && base.liveVoiceOnlyLook && base.liveProvider != Provider.GROK
+        val c = if (liveAi.voiceOnly) base.copy(vision = false) else base
         return try {
-            openLiveModel(c, locale, onFailed)
+            openLiveModel(c, locale, onFailed, onDemandCamera)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             val other = c.liveProvider?.liveDefaultModel.orEmpty()
             if (e is LiveModelSilent || other.isBlank() || other == c.effectiveLiveModel) throw e
             say("Live AI: ${c.effectiveLiveModel} did not start (${e.message}); trying $other")
-            openLiveModel(c.copy(liveModel = other), locale, onFailed)
+            openLiveModel(c.copy(liveModel = other), locale, onFailed, onDemandCamera)
         }
     }
 
-    private suspend fun openLiveModel(c: AssistantConfig, locale: Locale, onFailed: () -> Unit): LiveSession? {
+    private suspend fun openLiveModel(
+        c: AssistantConfig,
+        locale: Locale,
+        onFailed: () -> Unit,
+        onDemandCamera: Boolean,
+    ): LiveSession? {
         val provider = c.liveProvider ?: return null
         if (!c.hasLiveModel || c.liveService?.let(store::allows) != true) return null
         val protocol = liveProtocolFor(provider, c.effectiveLiveModel)
         val frameGrabber: suspend () -> ByteArray? = { runCatching { liveFrame() }.getOrNull()?.let(modelJpeg) }
         val hasCamera = c.vision && provider != Provider.GROK
-        val capturePhoto = if (hasCamera && protocol != LiveProtocol.GEMINI) frameGrabber else null
+        val peek = if (onDemandCamera) VoiceOnlyCameraPeek() else null
+        val capturePhoto: (suspend () -> ByteArray?)? = when {
+            peek != null -> ({ peek.grab() })
+            hasCamera && protocol != LiveProtocol.GEMINI -> frameGrabber
+            else -> null
+        }
         val note = when {
             provider == Provider.GROK && c.vision ->
                 LIVE_AI_BRIEF.trim() + " This voice model cannot see the camera view; if the wearer asks about what they see, say so briefly."
+            onDemandCamera ->
+                LIVE_AI_VOICE_ONLY_LOOK + if (liveAiDetailed()) LIVE_AI_DETAILED else LIVE_AI_BRIEF
             !c.vision ->
                 LIVE_AI_NO_CAMERA + if (liveAiDetailed()) LIVE_AI_DETAILED else LIVE_AI_BRIEF
             else -> liveAiNote()
@@ -2247,6 +2284,45 @@ class Assistant(
             throw e
         }
         return session
+    }
+
+    /**
+     * Briefly turns the Live AI camera on for one fresh frame in voice-only mode, then turns it right back off.
+     * Repeated calls within [LIVE_PEEK_CACHE_MS] reuse the frame just taken instead of restarting the camera.
+     */
+    private inner class VoiceOnlyCameraPeek {
+        private val lock = Mutex()
+        private var lastAt = 0L
+        private var lastJpeg: ByteArray? = null
+
+        suspend fun grab(): ByteArray? = lock.withLock {
+            val cached = lastJpeg
+            if (cached != null && currentTimeMillis() - lastAt < LIVE_PEEK_CACHE_MS) {
+                say("Live AI: reusing recent camera frame")
+                return cached
+            }
+            say("Live AI: peeking through the camera")
+            val previous = runCatching { liveFrame() }.getOrNull()
+            camera.on()
+            try {
+                val deadline = currentTimeMillis() + LIVE_PEEK_WAIT_MS
+                while (currentTimeMillis() < deadline) {
+                    delay(LIVE_PEEK_POLL_MS)
+                    val frame = runCatching { liveFrame() }.getOrNull()
+                    if (frame != null && (previous == null || !frame.contentEquals(previous))) {
+                        val jpeg = modelJpeg(frame)
+                        lastJpeg = jpeg
+                        lastAt = currentTimeMillis()
+                        return jpeg
+                    }
+                }
+                say("Live AI: no camera frame arrived in time")
+                return null
+            } finally {
+                camera.off()
+                say("Live AI: camera back off")
+            }
+        }
     }
 
     /** Streams a live model's PCM output onto s0 as real-time Opus frames, aborting on barge-in. */
@@ -2799,16 +2875,36 @@ class Assistant(
     /** Each of [pieces] as audio, to [out]: in the cloud voice when chosen, and once that fails in the phone's, never silence. */
     private suspend fun voicePieces(voice: SpeechOut, pieces: Flow<String>, locale: Locale, out: SendChannel<List<OpusPacket>>, privateOrigin: Boolean) {
         val c = store.config.value
+        val realtime = isRealtimeSpeech(c)
         var cloud = mayUseCloudVoice(c.localOnly || privateOrigin, c.tts == TtsPath.CLOUD)
         var wait = CLOUD_SPEECH_WAIT_MS
         pieces.collect { piece ->
-            val packets = if (cloud && !store.config.value.localOnly) cloudVoice(voice, c, piece.trim(), wait) else null
-            if (packets == null) cloud = false
-            val local = privateOrigin || c.localOnly || store.config.value.localOnly
-            out.send(packets ?: if (local) voice.speakOffline(piece.trim(), locale) else voice.speak(piece.trim(), locale))
+            val text = piece.trim()
+            val said = when {
+                !cloud || store.config.value.localOnly -> Said.NONE
+                realtime -> realtimeVoice(voice, c, text, wait, out)
+                else -> {
+                    val packets = cloudVoice(voice, c, text, wait)
+                    if (packets == null) {
+                        Said.NONE
+                    } else {
+                        out.send(packets)
+                        Said.WHOLE
+                    }
+                }
+            }
+            // A piece the cloud voice began is not said again: it stays cut, and the phone has the rest of the answer.
+            if (said != Said.WHOLE) cloud = false
+            if (said == Said.NONE) {
+                val local = privateOrigin || c.localOnly || store.config.value.localOnly
+                out.send(if (local) voice.speakOffline(text, locale) else voice.speak(text, locale))
+            }
             wait = NEXT_SPEECH_WAIT_MS
         }
     }
+
+    /** How much of a piece the cloud voice said. */
+    private enum class Said { WHOLE, PART, NONE }
 
     /** [text] in the cloud voice; null when it failed. */
     private suspend fun cloudVoice(voice: SpeechOut, c: AssistantConfig, text: String, wait: Long): List<OpusPacket>? = try {
@@ -2820,6 +2916,35 @@ class Assistant(
     } catch (error: Exception) {
         say("Speech: the service failed (${error.message}); the phone speaks instead")
         null
+    }
+
+    /** [text] read by the Realtime model in the cloud voice, each batch of packets to [out] as it comes. */
+    private suspend fun realtimeVoice(voice: SpeechOut, c: AssistantConfig, text: String, wait: Long, out: SendChannel<List<OpusPacket>>): Said {
+        val encoder = runCatching { voice.encoder(REALTIME_PCM_RATE) }.getOrElse {
+            say("Speech: no Opus encoder (${it.message})")
+            return Said.NONE
+        }
+        var said = Said.NONE
+        // Each batch goes as it is read, and once the stream has taken it, it is said: a piece the service fails
+        // half way is left cut, not said again.
+        suspend fun send(packets: List<OpusPacket>) {
+            if (packets.isEmpty()) return
+            out.send(packets)
+            said = Said.PART
+        }
+        try {
+            realtimeSpeech(c, text, wait) { send(encoder.encode(it)) }
+            send(encoder.finish())
+            if (said == Said.PART) said = Said.WHOLE
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: Exception) {
+            val rest = if (said == Said.NONE) "the phone speaks instead" else "the piece is left cut"
+            say("Speech: the service failed (${error.message}); $rest")
+        } finally {
+            encoder.close()
+        }
+        return said
     }
 
     /** ev71, ev52 and ev342, with explicit NetEvent types for partner turns and tagged type 0 otherwise. */
@@ -3595,6 +3720,10 @@ private const val LIVE_AI_NOTE =
         "view right now."
 
 private const val LIVE_AI_NO_CAMERA = "This is Live AI: a continuous spoken conversation. Camera use is turned off."
+private const val LIVE_AI_VOICE_ONLY_LOOK = "This is Live AI: a continuous spoken conversation in voice-only mode. The camera stays off until you call look_at_view when the wearer asks you to look at something or asks what they see."
+private const val LIVE_PEEK_WAIT_MS = 6_000L
+private const val LIVE_PEEK_POLL_MS = 250L
+private const val LIVE_PEEK_CACHE_MS = 8_000L
 
 private const val LIVE_AI_BRIEF = " Answer briefly and naturally; speak only about what matters to the question."
 

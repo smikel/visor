@@ -20,7 +20,8 @@ import kotlinx.coroutines.launch
 
 /**
  * Touch and hold as a broadcast other apps react to (#185). The glasses have no such action: it is stored on them as
- * [CARRIER], Amazon Music, which they leave to the phone to open. Which of the two is meant is kept here for each pair.
+ * [CARRIER], Amazon Music, which two of Meta's switches make them leave to the phone (keepAssistantConfig turns them on).
+ * Which of the two is meant is kept here for each pair.
  */
 @Singleton
 class HoldIntent @Inject constructor(@ApplicationContext private val context: Context, private val settings: GlassesSettings, private val log: EventLog) {
@@ -47,6 +48,21 @@ class HoldIntent @Inject constructor(@ApplicationContext private val context: Co
         return state.pair in _pairs.value && (state.readAt == null || settings.value(HOLD_KEY) == CARRIER)
     }
 
+    /** How far the glasses are with sending the gesture to the phone; [problem] is why they may not. */
+    class Step(val working: Boolean = false, val problem: Int? = null)
+
+    /** Null before it is picked and once the glasses send it. The first time takes minutes: their configuration has to be read. */
+    val step = MutableStateFlow<Step?>(null)
+
+    /** Whether Visor turned on this pair's switches that send the gesture to the phone, and so turns them off again. */
+    var flagged: Boolean
+        get() = settings.state.value.pair in prefs.getStringSet(FLAGGED, null).orEmpty()
+        set(value) {
+            val pair = settings.state.value.pair ?: return
+            val before = prefs.getStringSet(FLAGGED, null).orEmpty()
+            prefs.edit().putStringSet(FLAGGED, if (value) before + pair else before - pair).apply()
+        }
+
     fun set(on: Boolean) {
         val pair = settings.state.value.pair ?: return
         restore(if (on) _pairs.value + pair else _pairs.value - pair)
@@ -61,6 +77,8 @@ class HoldIntent @Inject constructor(@ApplicationContext private val context: Co
     fun send() {
         context.sendBroadcast(Intent(EVENT).putExtra(DeveloperIntents.EXTRA_TIME, System.currentTimeMillis()))
         log.add("Touch and hold: sent $EVENT")
+        // It came, so whatever the row says about setting it up is over.
+        step.value = null
     }
 
     companion object {
@@ -71,5 +89,6 @@ class HoldIntent @Inject constructor(@ApplicationContext private val context: Co
         /** What stands for it where a value of the setting is kept or picked. */
         const val ID = "visor_intent"
         private const val PAIRS = "pairs"
+        private const val FLAGGED = "flagged"
     }
 }
