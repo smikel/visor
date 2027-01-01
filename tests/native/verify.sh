@@ -27,9 +27,10 @@ k=com/macedonga/visor/core/assistant
 sed 's/^actual typealias /typealias /' "$core/androidMain/kotlin/$k/Json.android.kt" > ReviewJson.kt
 grep '^internal fun JSONArray.objects' "$core/commonMain/kotlin/$k/Json.kt" >> ReviewJson.kt
 cp='json.jar:litertlm-jvm.jar:gson.jar:coroutine.jar'
-kotlin24/kotlinc/bin/kotlinc -jvm-target 21 -cp "$cp" ReviewJson.kt "$root/tests/native/NativeQuestionSmoke.kt" \
+kotlin24/kotlinc/bin/kotlinc -jvm-target 21 -cp "$cp" ReviewJson.kt "$root/tests/native/NativeQuestionSmoke.kt" "$root/tests/travel/TravelRouteSmoke.kt" \
     "$core/commonMain/kotlin/$k/OnPhone.kt" "$core/commonMain/kotlin/$k/TravelAnswer.kt" "$core/androidMain/kotlin/$k/LiteModel.kt" "$core/androidMain/kotlin/$k/PhoneEngineSlot.kt" "$core/androidMain/kotlin/$k/VerifiedCheckpoint.kt" \
     "$root/app/src/main/kotlin/com/macedonga/visor/settings/PrivateQuestion.kt" -d route.jar
+java -cp "$cp:route.jar:kotlin24/kotlinc/lib/kotlin-stdlib.jar" com.macedonga.visor.core.assistant.TravelRouteSmokeKt
 if [[ ${1:-} == --compile-only ]]; then echo "Compiled production Kotlin question and model classes; no inference attempted."; exit 0; fi
 # Use exactly the upstream-pinned release. Fail instead of testing stale/mismatched model metadata.
 url=https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/c6a1202a829ddd234650c1adaebfa7215c935c8b/gemma-4-E2B-it.litertlm

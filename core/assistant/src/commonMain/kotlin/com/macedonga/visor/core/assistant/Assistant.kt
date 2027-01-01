@@ -3327,9 +3327,10 @@ class Assistant(
     fun stopErrands() = brain.errands.stopAll()
 
     /** Travel requests have no cloud route, tool access, conversation history or diary write. */
-    suspend fun askTravel(question: String, photoId: String?): String {
-        fun selection() = store.config.value.let { TravelSelection(it.localOnly, it.onPhone, it.vision) }
+    suspend fun askTravel(question: String, photoId: String?, expectedEpoch: String): String {
+        fun selection() = store.config.value.let { TravelSelection(it.localOnly, it.onPhone, it.vision, it.routeEpoch) }
         val selected = selection()
+        check(selected.epoch == expectedEpoch && expectedEpoch.isNotBlank()) { "Travel question belongs to an earlier selection" }
         return withTimeout(PHONE_BUDGET_MS) {
             answerTravelLocal(brain.onPhone, selected, ::selection, question, photoId?.let { id ->
                 suspend {

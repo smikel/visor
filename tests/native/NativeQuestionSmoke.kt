@@ -70,7 +70,8 @@ fun main(args: Array<String>) = runBlocking {
         // Score exact numeric fidelity independently of loading and simple shape recognition.
         val expected = Regex("""(?i)\b(?:mardi|tuesday|tue)\b""")
         fun checkTrip(reply: String) {
-            check(expected.containsMatchIn(reply) && Regex("""\b12(?:th)?\b""").containsMatchIn(reply) &&
+            val decoy = Regex("""(?i)\b(?:lundi|monday|11(?:th)?|0?8[:h.]15|7|28[.,]90)\b""")
+            check(!decoy.containsMatchIn(reply) && expected.containsMatchIn(reply) && Regex("""\b12(?:th)?\b""").containsMatchIn(reply) &&
                 Regex("""(?i)jan(?:vier|uary)?""").containsMatchIn(reply) && Regex("""\b0?9[:h.]40\b""").containsMatchIn(reply) &&
                 Regex("""\b3\b""").containsMatchIn(reply) && Regex("""\b18[.,]50\b""").containsMatchIn(reply)) {
                 "Wrong synthetic appointment: ${reply.take(240)}"
@@ -92,7 +93,7 @@ fun main(args: Array<String>) = runBlocking {
         // Identical question/anonymous byte attachment. Colour and shape are not given to the model.
         for (triangle in listOf(true, false)) {
             val prompt = "Describe the colour and shape of the object in this picture in one short sentence."
-            val selection = TravelSelection(true, id, true)
+            val selection = TravelSelection(true, id, true, "synthetic-turn-$round")
             // Exercise the new, independently isolated travel path too. The model still receives only the
             // synthetic JPEG and one prompt (not a previous photo or diary context).
             val answer = if (triangle) ask.ask(id, prompt) { jpeg(true) }

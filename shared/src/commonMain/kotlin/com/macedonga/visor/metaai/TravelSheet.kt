@@ -35,7 +35,7 @@ internal fun TravelSheet(model: MetaAi, initialPhoto: String?, onDismiss: () -> 
     val photo = turns.firstOrNull { it.interactionId == photoId && it.image.isNotBlank() }
     val thumb by rememberDiaryPhoto(photo?.image, 384)
     var question by remember { mutableStateOf("") }
-    var answer by remember { mutableStateOf("") }
+    var answer by remember(config.routeEpoch) { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var job by remember { mutableStateOf<Job?>(null) }
     fun close() { job?.cancel(); onDismiss() }
@@ -80,15 +80,19 @@ internal fun TravelSheet(model: MetaAi, initialPhoto: String?, onDismiss: () -> 
             if (saved.isNotBlank()) ActionPill(stringResource(if (includePlan) Res.string.travel_plan_included else Res.string.travel_plan_excluded), { includePlan = !includePlan }, Modifier.padding(horizontal = 16.dp), quiet = !includePlan, enabled = !busy)
             SheetField(question, { question = it.take(2000) }, hint = stringResource(Res.string.travel_ask), singleLine = false, modifier = Modifier.heightIn(max = 130.dp))
             WidePill(stringResource(Res.string.travel_local_answer), {
+                val epoch = config.routeEpoch // Bind the tap, not a possibly delayed coroutine start.
                 val prompt = travelPrompt(question, if (includePlan) saved else "", photo != null)
                 val chosenPhoto = photo?.interactionId
                 photoId = null // Explicit, one-use attachment: a second question cannot reuse it.
                 busy = true
                 answer = ""
                 job = scope.launch {
-                    try { answer = model.askTravel(prompt, chosenPhoto) }
+                    try {
+                        val reply = model.askTravel(prompt, chosenPhoto, epoch)
+                        if (model.config.value.routeEpoch == epoch) answer = reply
+                    }
                     catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { answer = modelFailed }
+                    catch (_: Exception) { if (model.config.value.routeEpoch == epoch) answer = modelFailed }
                     finally { busy = false }
                 }
             }, Modifier.fillMaxWidth().padding(16.dp), enabled = !busy && config.localOnly && config.hasModel && question.isNotBlank() && (photoId == null || (photo != null && config.vision)), busy = busy)
