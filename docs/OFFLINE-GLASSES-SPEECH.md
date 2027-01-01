@@ -1,0 +1,9 @@
+# Private Android glasses speech: review candidate
+
+Choose a ready on-phone AI under **Meta AI → Main AI**, then ask a question on the glasses. For audio the glasses send to Visor, the private route uses Android’s **on-device speech service only**. This changes neither the glasses’ firmware nor how they process their own wake phrase. Android 13+, microphone permission and a device speech service with an installed language pack are required.
+
+If English is requested and the phone has en-AU or en-GB but not en-US, Visor can now select the installed pack. An exact regional match wins; alternatives must share a language and script. Supported-but-not-installed, downloading and online-only packs do not count. If no pack matches, check Android's installed voice languages or type the question. The private check never starts a download.
+
+The private preflight warms an unused **service binding**, not the microphone. Idle bindings expire after 20 seconds or on memory pressure. A short cold support query buffers the already-initiated stream’s PCM in memory. Vendors that do not answer that query within 1.2 seconds get one attempt with the requested language **on the same device service**, not an online fallback. This is Android system ASR, not a standalone Parakeet model. The OS owns model memory; Visor can release its client, not force the OS to unload weights.
+
+**Boundaries.** The ordinary online route is unchanged and can use Android's usual speech service and its existing speech pack setup; this candidate does not cancel already-issued online pack downloads. The tests drive the production glasses recognizer entry point with a simulated Android speech service and synthetic input. Real Gen 2 pairing, vendor recognition accuracy, microphone session timing, network behaviour and measured Pixel latency are not established. No personal recordings were used. This is a review branch, not an installed app.
