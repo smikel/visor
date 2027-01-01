@@ -42,12 +42,16 @@ class GlassesEars(
     /** Keep the decoded 16 kHz audio for [wav], even if the phone cannot run speech recognition. */
     private val keepAudio: Boolean = false,
     private val localOnly: Boolean = false,
+    private val routeCurrent: () -> Boolean = { true },
+    private val openOpus: () -> OpusDecoder = { MediaOpusDecoder() },
 ) : Ears {
     private val main = Handler(Looper.getMainLooper())
 
     // On-device models go by language and region: the glasses say "en", the phone may hold "en-GB" only.
     private var tag = speechTag(locale)
     private var recognizer: SpeechRecognizer? = null
+    private var cancelPreflight: (() -> Unit)? = null
+    @Volatile private var aborted = false
     private var pipe: Array<ParcelFileDescriptor>? = null
     private var writer: Thread? = null
     private val queue = LinkedBlockingQueue<ShortArray>(800)
@@ -101,7 +105,7 @@ class GlassesEars(
             main.post { close() } // Complete the same recognition lifecycle even without an installed service.
             return
         }
-        decoder = runCatching { MicOpusDecoder(MediaOpusDecoder(), onProblem) }.getOrElse {
+        decoder = runCatching { MicOpusDecoder(openOpus(), onProblem) }.getOrElse {
             onProblem("no Opus decoder: ${it.message}")
             main.post { close() }
             return
@@ -140,6 +144,7 @@ class GlassesEars(
 
     /** Everything stops now, results or not. */
     override fun stop() {
+        aborted = true
         accepting = false
         main.post { close() }
     }
@@ -191,7 +196,27 @@ class GlassesEars(
     }
 
     private fun listen() {
-        if (closed) return
+        if (closed || aborted || !routeCurrent()) return close()
+        // Queue the glasses' PCM while the strict device-only service confirms its installed regional pack.
+        if (localOnly && recognizer == null) {
+            cancelPreflight = DeviceSpeechPreflight.take(context, speechTag(locale)) { r, language ->
+                if (closed || aborted || !routeCurrent()) {
+                    r?.destroy()
+                    close()
+                } else if (r == null || language == null) {
+                    onProblem("no offline speech pack for ${speechTag(locale)}; install it in Android settings or type the question")
+                    giveUp()
+                } else {
+                    tag = language
+                    recognizer = r
+                    usingOnDevice = true
+                    r.setRecognitionListener(Listener(r))
+                    startPipe(r)
+                }
+            }
+            return
+        }
+        if (localOnly) return startPipe(checkNotNull(recognizer))
         // The glasses' language, or a held model of the same language while its own downloads (SpeechModels, at launch).
         tag = SpeechModels.pick(locale)
         // On the phone if it holds the language, else the phone's usual recogniser.
@@ -209,8 +234,24 @@ class GlassesEars(
         }.also {
             recognizer = it
             usingOnDevice = onDevice
-            it.setRecognitionListener(Listener())
+            it.setRecognitionListener(Listener(it))
         }
+        startPipe(r)
+    }
+
+    private fun startPipe(r: SpeechRecognizer) {
+        try {
+            connectPipe(r)
+        } catch (_: RuntimeException) {
+            onProblem("speech recognition could not start; type the question on the phone")
+            giveUp()
+        } catch (_: IOException) {
+            onProblem("could not connect glasses audio to the recogniser")
+            giveUp()
+        }
+    }
+
+    private fun connectPipe(r: SpeechRecognizer) {
         val (read, write) = ParcelFileDescriptor.createPipe().also { pipe = it }
         val intent = recognizeIntent(tag).apply {
             putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, read)
@@ -269,6 +310,8 @@ class GlassesEars(
     private fun close() {
         if (closed) return
         closed = true
+        cancelPreflight?.invoke()
+        cancelPreflight = null
         accepting = false
         queue.clear()
         queue.offer(END)
@@ -291,7 +334,7 @@ class GlassesEars(
     /** A session that ended starts again on a fresh pipe while audio is taken. */
     private fun ended() {
         main.post {
-            if (!accepting) return@post close()
+            if (aborted || !routeCurrent() || !accepting) return@post close()
             val now = System.currentTimeMillis()
             starts.addLast(now)
             while (starts.size > RESTARTS) starts.removeFirst()
@@ -315,24 +358,30 @@ class GlassesEars(
         }
     }
 
-    private inner class Listener : RecognitionListener {
+    private inner class Listener(private val source: SpeechRecognizer) : RecognitionListener {
+        private fun current() = !aborted && !closed && recognizer === source && routeCurrent()
+
         override fun onReadyForSpeech(params: Bundle?) = Unit
         override fun onBeginningOfSpeech() {
+            if (!current()) return
             speechFrom = clockMs
             quietSince = 0L
         }
         override fun onRmsChanged(rmsdB: Float) = Unit
         override fun onBufferReceived(buffer: ByteArray?) = Unit
         override fun onEndOfSpeech() {
+            if (!current()) return
             quietSince = SystemClock.elapsedRealtime()
         }
         override fun onPartialResults(partialResults: Bundle?) {
+            if (!current()) return
             val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
             if (!text.isNullOrEmpty()) onPartial?.invoke(text)
         }
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
 
         override fun onError(error: Int) {
+            if (!current()) return
             speechFrom = 0
             // The phone has no model for this language yet: ask it to fetch one, and hear on its usual recogniser.
             if (usingOnDevice && (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED || error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE)) {
@@ -344,6 +393,7 @@ class GlassesEars(
                 notOnDevice += tag
                 onProblem("no on-device speech model for ${tag}; asking the phone to download it, using its usual recogniser meanwhile")
                 main.post {
+                    if (!current()) return@post
                     SpeechModels.prepare(context, locale, onProblem)
                     relisten(fresh = true)
                 }
@@ -361,7 +411,7 @@ class GlassesEars(
             // The recognition service dropped its connection: once, a fresh recogniser picks up where it was.
             if (error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED && !reconnected) {
                 reconnected = true
-                main.post { relisten(fresh = true) }
+                main.post { if (current()) relisten(fresh = true) }
                 return
             }
             onProblem(when (error) {
@@ -373,13 +423,15 @@ class GlassesEars(
         }
 
         override fun onResults(results: Bundle?) {
+            if (!current()) return
             heard(results)
             ended()
         }
 
-        override fun onSegmentResults(segmentResults: Bundle) = heard(segmentResults)
+        override fun onSegmentResults(segmentResults: Bundle) { if (current()) heard(segmentResults) }
 
         override fun onEndOfSegmentedSession() {
+            if (!current()) return
             speechFrom = 0
             ended()
         }
