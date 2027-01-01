@@ -6,6 +6,12 @@ import kotlinx.coroutines.flow.StateFlow
 /** A release of Visor, and the address to get it from. */
 data class Release(val version: String, val url: String)
 
+/** Construct only fork-owned release notes, never an installer, arbitrary URL or old upstream cache. */
+fun forkRelease(tag: String): Release? {
+    if (!Regex("v[0-9]+[.][0-9]+[.][0-9]+(?:-[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*)?").matches(tag)) return null
+    return Release(tag.drop(1), "https://github.com/smikel/visor/releases/tag/$tag")
+}
+
 /** What the screens read of the look for a newer Visor; each phone answers from the releases made for it. */
 interface UpdateModel {
     /** The latest release, when it is newer than this build. */

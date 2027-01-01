@@ -124,6 +124,40 @@ internal class LiveAi(
     private var inputLocale: Locale? = null
     private fun current(s: Session) = active && owner === s && routeMatches(s.epoch, host.routeEpoch)
     private fun hears(s: Session, generation: Any) = current(s) && input === generation && !paused.value
+    @Volatile private var viewWindow: Any = Any()
+    private var peekOwner: Any? = null
+
+    /** Changes at every pause, restart or close, including A → B → A with identical wire IDs. */
+    private fun invalidateView() {
+        viewWindow = Any()
+        if (peekOwner != null) {
+            peekOwner = null
+            host.cameraOff()
+        }
+    }
+
+    fun frameAccess(): LiveFrameAccess {
+        val session = owner
+        fun open() = session != null && current(session) && !paused.value && !host.strictLocal
+        return LiveFrameAccess(
+            snapshot = { if (open()) viewWindow else null },
+            commit = { window, action -> synchronized(askLock) {
+                if (!open() || viewWindow !== window) false else { action(); true }
+            } },
+            acquire = { window -> synchronized(askLock) {
+                if (!open() || viewWindow !== window || peekOwner != null) null else {
+                    val token = Any()
+                    peekOwner = token
+                    host.cameraOn()
+                    val release: () -> Unit = { synchronized(askLock) {
+                        if (peekOwner === token) { peekOwner = null; host.cameraOff() }
+                    } }
+                    release
+                }
+            } },
+        )
+    }
+
     private var ears: Ears? = null
     private var strictLocalAtStart = false
     private var micDecoder: MicOpusDecoder? = null
@@ -162,6 +196,7 @@ internal class LiveAi(
         host.note("Live AI: session mode LIVE_AI for $session (${deep(fields)})")
         if (active && session == sessionId) return
         input = null
+        invalidateView()
         owner = Session("", host.routeEpoch)
         pausedEars = null
         sessionId = session
@@ -188,6 +223,7 @@ internal class LiveAi(
             input = null
             pausedEars = null
             interaction = id
+            invalidateView()
             Session(id, host.routeEpoch).also { owner = it }
         }
         strictLocalAtStart = host.strictLocal
@@ -245,6 +281,8 @@ internal class LiveAi(
                     fallbackToEars(locale, "no live model ready")
                     return@launch
                 }
+                synchronized(askLock) {
+                if (!current(turn)) { opened.close(); return@launch }
                 val buffered = synchronized(earlyPcm) {
                     liveSession = opened
                     startingLive = false
@@ -253,6 +291,7 @@ internal class LiveAi(
                 buffered.forEach(opened::hearPcm16k)
                 // Someone who already talks needs no sign to start.
                 if (buffered.takeLast(RECENT_CHUNKS).any(::isSpeech)) synchronized(askLock) { told = true } else tellReady()
+                }
             }
         } else {
             startEars(locale)
@@ -268,6 +307,7 @@ internal class LiveAi(
             if (_paused.compareAndSet(expect = false, update = true)) {
                 host.note("Live AI: the glasses paused it")
                 input = null
+                invalidateView()
                 pausedEars = inputLocale
                 inputLocale = null
                 val old = ears
@@ -397,7 +437,7 @@ internal class LiveAi(
     fun onMicHeader(fields: String) = host.note("Live AI: microphone stream $fields")
 
     /** A chunk of the microphone. The first one is the audio payload the server acknowledges as received. */
-    fun onMic(chunk: ByteArray) {
+    fun onMic(chunk: ByteArray): Unit = synchronized(askLock) {
         val turn = owner ?: return
         if (!current(turn) || paused.value) return
         if (micChunks++ < 3) host.note("Live AI: microphone chunk ${chunk.size} bytes")
@@ -553,8 +593,15 @@ internal class LiveAi(
     }
 
     /** The glasses ended it, or the link went: stop listening and close the camera. */
+    // A delayed completion for some other interaction does not close the active glasses session.
+    // Same wire ID on the same connection is indistinguishable; a fresh connection separates it.
+    fun peerEnded(id: String, why: String): Unit = synchronized(askLock) {
+        if (active && id.isNotBlank() && (id == interaction || id == sessionId)) end(why)
+    }
+
     fun end(why: String): Unit = synchronized(askLock) {
         if (!active) return
+        invalidateView()
         owner = null
         input = null
         pausedEars = null

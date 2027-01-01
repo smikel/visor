@@ -103,6 +103,7 @@ class Updates(
         if (latest.draft || latest.prerelease) return null
         val tag = latest.tagName ?: return null
         val page = latest.htmlUrl ?: return null
+        if (!tag.matches(Regex("v[0-9]+[.][0-9]+[.][0-9]+")) || page != "https://github.com/smikel/visor/releases/tag/$tag") return null
         return Release(tag.removePrefix("v"), page, latest.body.orEmpty())
     }
 
@@ -116,7 +117,7 @@ class Updates(
     )
 
     private companion object {
-        const val LATEST = "https://api.github.com/repos/macedonga/visor/releases/latest"
+        const val LATEST = "https://api.github.com/repos/smikel/visor/releases/latest"
         const val EVERY_MS = 6 * 60 * 60 * 1000L
         val json = Json { ignoreUnknownKeys = true }
     }

@@ -25,7 +25,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-/** Asks GitHub for the latest release twice a day while Visor runs, and tells once about each newer one. Its [Release] url is the APK's. */
+/** Asks GitHub for the latest release twice a day while Visor runs, and tells once about each newer one. Its [Release] URL opens fork release notes, not an installer. */
 @Singleton
 class Updates @Inject constructor(@ApplicationContext private val context: Context) : UpdateModel {
     private val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
@@ -73,21 +73,21 @@ class Updates @Inject constructor(@ApplicationContext private val context: Conte
 
     private fun saved(): Release? {
         val version = prefs.getString(KEY_VERSION, null) ?: return null
-        return Release(version, prefs.getString(KEY_URL, null) ?: return null)
+        return forkRelease("v$version")?.takeIf { it.url == prefs.getString(KEY_URL, null) }
     }
 
     private fun latest(): Release? {
         val http = URL(LATEST).openConnection() as HttpURLConnection
         try {
+            http.instanceFollowRedirects = false
             http.connectTimeout = 10_000
             http.readTimeout = 10_000
             http.setRequestProperty("Accept", "application/vnd.github+json")
             http.setRequestProperty("User-Agent", "Visor")
             if (http.responseCode != 200) return null
             val json = JSONObject(http.inputStream.use { it.readBytes().decodeToString() })
-            val assets = json.optJSONArray("assets")
-            val apk = assets?.let { a -> (0 until a.length()).map(a::getJSONObject).firstOrNull { it.optString("name").endsWith(".apk") } }
-            return Release(json.getString("tag_name").removePrefix("v"), apk?.optString("browser_download_url") ?: json.getString("html_url"))
+            if (json.optBoolean("draft") || json.optBoolean("prerelease")) return null
+            return forkRelease(json.getString("tag_name"))?.takeIf { it.url == json.optString("html_url") }
         } finally {
             http.disconnect()
         }
@@ -110,7 +110,7 @@ class Updates @Inject constructor(@ApplicationContext private val context: Conte
     }
 
     private companion object {
-        const val LATEST = "https://api.github.com/repos/macedonga/visor/releases/latest"
+        const val LATEST = "https://api.github.com/repos/smikel/visor/releases/latest"
         const val CHANNEL = "updates"
         const val NOTIFICATION_ID = 8
         const val EVERY_MS = 12 * 60 * 60 * 1000L

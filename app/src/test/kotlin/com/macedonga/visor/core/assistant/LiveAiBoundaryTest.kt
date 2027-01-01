@@ -87,6 +87,14 @@ class LiveAiBoundaryTest {
         try { f.block() } finally { f.live.end("test complete"); job.cancelAndJoin() }
     }
 
+    @Test fun unrelatedOrUnlabelledPeerCompletionDoesNotCloseActiveStream() = exercise {
+        start("first", false)
+        live.peerEnded("", "unlabelled"); live.peerEnded("retired-interaction", "old")
+        assertTrue(live.active)
+        live.peerEnded("same-interaction", "current")
+        assertFalse(live.active)
+    }
+
     @Test fun delayedLocalAndOnlineCallbacksNeverMoveToTheReplacementInput() = exercise {
         val a = start("local-1", true)
         live.end("switch"); val b = start("online", false)
@@ -104,6 +112,60 @@ class LiveAiBoundaryTest {
         waitUntil { host.answers.size >= 2 }
         assertEquals(listOf("online" to "accepted-online", "local-2" to "accepted-local"), host.answers.toList())
         assertEquals(0, host.endAttempts); assertEquals(0, host.deafAnnouncements)
+    }
+
+    @Test fun staleWordsCannotJoinTheNewOnlineQuestion() = exercise {
+        val a = start("local-1", true)
+        live.end("switch"); val b = start("online", false)
+        // No stale stop/deaf callback to discard the pending words before the next utterance.
+        a.result("retired-local-input", 1, 2)
+        b.result("current-online-input", 3, 4)
+        waitUntil { host.answers.isNotEmpty() }
+        assertEquals(listOf("online" to "current-online-input"), host.answers.toList())
+    }
+
+    @Test fun transportExceptionAlsoReleasesTheCameraLocally() = exercise {
+        host.ending = { throw IllegalStateException("synthetic transport loss") }
+        val a = start("first", true)
+        a.failed()
+        waitUntil { !live.active }
+        assertTrue(a.stopped); assertFalse(host.camera)
+    }
+
+    @Test fun suspendableCaptureCannotReturnToAnOldWindowAfterPauseOrRouteSwitch() = exercise {
+        start("first", false)
+        val access = live.frameAccess()
+        val window = checkNotNull<Any>(access.snapshot.invoke())
+        suspend fun assertRejectedAfter(change: suspend () -> Unit) = coroutineScope {
+            val entered = CompletableDeferred<Unit>()
+            val finish = CompletableDeferred<Unit>()
+            val result = async { access.read(window) { entered.complete(Unit); finish.await(); byteArrayOf(47) } }
+            entered.await(); change(); finish.complete(Unit)
+            assertNull(result.await())
+        }
+        assertRejectedAfter { live.onState(2); live.onState(3) }
+        assertFalse(access.commit.invoke(window) { fail("old image committed") })
+        val next = checkNotNull<Any>(access.snapshot.invoke())
+        assertNotSame(window, next)
+        host.routeEpoch = "local"; host.strictLocal = true
+        assertNull(access.snapshot.invoke()); assertNull(access.acquire.invoke(next))
+        assertFalse(access.commit.invoke(next) { fail("image committed after switch") })
+    }
+
+    @Test fun oldCameraCleanupDoesNotCloseNewOwnerWithReusedWireIds() = exercise {
+        start("first", false)
+        val a = live.frameAccess()
+        val former = checkNotNull<Any>(a.snapshot.invoke())
+        val releaseA = checkNotNull<() -> Unit>(a.acquire.invoke(former))
+        live.end("replacement")
+        start("second", false)
+        val b = live.frameAccess()
+        val token = checkNotNull<Any>(b.snapshot.invoke())
+        val releaseB = checkNotNull<() -> Unit>(b.acquire.invoke(token))
+        releaseA(); assertTrue(host.camera)
+        assertNull(a.snapshot.invoke()); assertNull(a.acquire.invoke(former))
+        assertTrue(b.commit.invoke(token) {})
+        releaseB(); assertFalse(host.camera)
     }
 
     @Test fun ignoredEndAcknowledgementClosesFailedSessionLocally() = exercise {

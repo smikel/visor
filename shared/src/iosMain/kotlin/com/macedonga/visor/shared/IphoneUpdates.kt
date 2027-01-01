@@ -1,5 +1,6 @@
 package com.macedonga.visor.shared
 
+import com.macedonga.visor.update.forkRelease
 import com.macedonga.visor.update.Release
 import com.macedonga.visor.update.UpdateModel
 import com.macedonga.visor.update.newerThan
@@ -61,7 +62,7 @@ internal class IphoneUpdates(private val current: String, override val looks: Bo
             if (assets.none { it.endsWith(".ipa") }) return@mapNotNull null
             if (r["draft"]?.jsonPrimitive?.booleanOrNull == true) return@mapNotNull null
             if (r["prerelease"]?.jsonPrimitive?.booleanOrNull == true && !early) return@mapNotNull null
-            Release(tag.removePrefix(TAG), page)
+            forkRelease(tag)?.takeIf { it.url == page }
         }.reduceOrNull { a, b -> if (newerThan(b.version, a.version)) b else a } ?: return
         defaults.setDouble(nowMillis().toDouble(), KEY_CHECKED)
         defaults.setObject(newest.version, KEY_VERSION)
@@ -71,12 +72,12 @@ internal class IphoneUpdates(private val current: String, override val looks: Bo
 
     private fun saved(): Release? {
         val version = defaults.stringForKey(KEY_VERSION) ?: return null
-        return Release(version, defaults.stringForKey(KEY_URL) ?: return null)
+        return forkRelease("v$version")?.takeIf { it.url == defaults.stringForKey(KEY_URL) }
     }
 
     private companion object {
         // Newest first.
-        const val RELEASES = "https://api.github.com/repos/macedonga/visor/releases?per_page=100"
+        const val RELEASES = "https://api.github.com/repos/smikel/visor/releases?per_page=100"
         const val TAG = "v"
         const val EVERY_MS = 12 * 60 * 60 * 1000.0
         const val TICK_MS = 60 * 60 * 1000L

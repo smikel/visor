@@ -108,6 +108,7 @@ class GlassesEars(
             return
         }
         decoder = runCatching { MicOpusDecoder(MediaOpusDecoder(), onProblem) }.getOrElse {
+            if (canRecognize) onDeaf() // Otherwise the unavailable recognizer already reported it.
             onProblem("no Opus decoder: ${it.message}")
             main.post { close() }
             return

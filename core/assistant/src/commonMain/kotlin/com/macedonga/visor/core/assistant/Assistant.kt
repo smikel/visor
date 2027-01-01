@@ -1362,7 +1362,7 @@ class Assistant(
                     liveAi.onModeLiveAi(id, fields)
                     return
                 }
-                if (liveAi.active) liveAi.end("the session went back to mode ${fields[2]}")
+                liveAi.peerEnded(id, "the session went back to mode ${fields[2]}")
                 // The glasses wait for this confirmation before they hand over the transcript.
                 val interaction = l.partnerInteraction(id)
                 if (interaction.isNotEmpty() && l.speechStarted.add(interaction)) {
@@ -1398,7 +1398,7 @@ class Assistant(
                 l.leftOpen?.let { store.keepOpen(it, true) }
                 l.leftOpen = null
                 say("Remote interaction complete ${deep(fields)}")
-                liveAi.end("the glasses completed the interaction")
+                liveAi.peerEnded(fields[1].asText(), "the glasses completed the interaction")
             }
             EV_FRAME_KEEP_ALIVE_RESPONSE, EV_KEEP_MWA_ALIVE -> Unit
             // The answer's display action, passed on to the phone; the glasses wait for the phone to take it.
@@ -2457,17 +2457,19 @@ class Assistant(
     private suspend fun startLiveModelSession(locale: Locale, onFailed: () -> Unit): LiveSession? {
         val base = store.config.value
         if (base.localOnly) return null
+        val visionAccess = liveAi.frameAccess()
+        val opening = visionAccess.snapshot() ?: return null
         val onDemandCamera = liveAi.voiceOnly && base.vision && base.liveVoiceOnlyLook && base.liveProvider != Provider.GROK
         val c = if (liveAi.voiceOnly) base.copy(vision = false) else base
         return try {
-            openLiveModel(c, locale, onFailed, onDemandCamera)
+            openLiveModel(c, locale, onFailed, onDemandCamera, visionAccess, opening)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             val other = c.liveProvider?.liveDefaultModel.orEmpty()
             if (e is LiveModelSilent || other.isBlank() || other == c.effectiveLiveModel) throw e
             say("Live AI: ${c.effectiveLiveModel} did not start (${e.message}); trying $other")
-            openLiveModel(c.copy(liveModel = other), locale, onFailed, onDemandCamera)
+            openLiveModel(c.copy(liveModel = other), locale, onFailed, onDemandCamera, visionAccess, opening)
         }
     }
 
@@ -2476,17 +2478,21 @@ class Assistant(
         locale: Locale,
         onFailed: () -> Unit,
         onDemandCamera: Boolean,
+        visionAccess: LiveFrameAccess, opening: Any,
     ): LiveSession? {
         val provider = c.liveProvider ?: return null
         if (store.config.value.localOnly || !routeMatches(c.routeEpoch, store.config.value.routeEpoch) || !c.hasLiveModel || c.liveService?.let(store::allows) != true) return null
         val protocol = liveProtocolFor(provider, c.effectiveLiveModel)
-        val previous = runCatching { liveFrame() }.getOrNull()
+        if (!visionAccess.permits(opening)) return null
+        val previous = visionAccess.read(opening) { liveFrame() }
         val frameGrabber: suspend () -> ByteArray? = {
-            if (!routeMatches(c.routeEpoch, store.config.value.routeEpoch) || store.config.value.localOnly) null
-            else runCatching { liveFrame() }.getOrNull()?.takeUnless { previous != null && it.contentEquals(previous) }?.let(modelJpeg)
+            val window = visionAccess.snapshot()
+            val frame = visionAccess.read(window) { liveFrame() }
+            if (frame == null || previous != null && frame.contentEquals(previous)) null
+            else visionAccess.read(window) { modelJpeg(frame) }
         }
         val hasCamera = c.vision && provider != Provider.GROK
-        val peek = if (onDemandCamera) VoiceOnlyCameraPeek() else null
+        val peek = if (onDemandCamera) VoiceOnlyCameraPeek(visionAccess) else null
         val capturePhoto: (suspend () -> ByteArray?)? = when {
             peek != null -> ({ peek.grab() })
             hasCamera && protocol != LiveProtocol.GEMINI -> frameGrabber
@@ -2503,7 +2509,8 @@ class Assistant(
         }
         val toolset = brain.liveTools(locale, note, glasses = liveToolbox(), hasCamera = hasCamera, capturePhoto = capturePhoto, endLive = liveEndTool())
         if (store.config.value.localOnly || !routeMatches(c.routeEpoch, store.config.value.routeEpoch)) return null
-        val session = LiveModelSession(scope, c, locale, toolset, LiveAudioPlayout(), frameGrabber, onSessionFailed = { onFailed() })
+        if (!visionAccess.permits(opening)) return null
+        val session = LiveModelSession(scope, c, locale, toolset, LiveAudioPlayout(), frameGrabber, visionAccess, onSessionFailed = { onFailed() })
         // Nothing holds a session whose start failed or was cancelled, so it must close here or Gemini keeps resuming it.
         try {
             session.start()
@@ -2516,39 +2523,26 @@ class Assistant(
 
     /**
      * Briefly turns the Live AI camera on for one fresh frame in voice-only mode, then turns it right back off.
-     * Repeated calls within [LIVE_PEEK_CACHE_MS] reuse the frame just taken instead of restarting the camera.
+     * Only a fresh frame from the same unpaused session may be handed back.
      */
-    private inner class VoiceOnlyCameraPeek {
+    private inner class VoiceOnlyCameraPeek(private val access: LiveFrameAccess) {
         private val lock = Mutex()
-        private var lastAt = 0L
-        private var lastJpeg: ByteArray? = null
 
-        suspend fun grab(): ByteArray? = lock.withLock {
-            val cached = lastJpeg
-            if (cached != null && currentTimeMillis() - lastAt < LIVE_PEEK_CACHE_MS) {
-                say("Live AI: reusing recent camera frame")
-                return cached
-            }
-            say("Live AI: peeking through the camera")
-            val previous = runCatching { liveFrame() }.getOrNull()
-            camera.on()
-            try {
-                val deadline = currentTimeMillis() + LIVE_PEEK_WAIT_MS
-                while (currentTimeMillis() < deadline) {
-                    delay(LIVE_PEEK_POLL_MS)
-                    val frame = runCatching { liveFrame() }.getOrNull()
-                    if (frame != null && (previous == null || !frame.contentEquals(previous))) {
-                        val jpeg = modelJpeg(frame)
-                        lastJpeg = jpeg
-                        lastAt = currentTimeMillis()
-                        return jpeg
+        suspend fun grab(): ByteArray? {
+            val window = access.snapshot() ?: return null
+            return lock.withLock {
+                val previous = access.read(window) { liveFrame() }
+                val release = access.acquire(window) ?: return@withLock null
+                try {
+                    val deadline = currentTimeMillis() + LIVE_PEEK_WAIT_MS
+                    while (access.permits(window) && currentTimeMillis() < deadline) {
+                        delay(LIVE_PEEK_POLL_MS)
+                        val frame = access.read(window) { liveFrame() }
+                        if (frame != null && (previous == null || !frame.contentEquals(previous)))
+                            return@withLock access.read(window) { modelJpeg(frame) }
                     }
-                }
-                say("Live AI: no camera frame arrived in time")
-                return null
-            } finally {
-                camera.off()
-                say("Live AI: camera back off")
+                    null
+                } finally { release() }
             }
         }
     }

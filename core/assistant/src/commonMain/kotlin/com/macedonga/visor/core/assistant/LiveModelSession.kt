@@ -80,6 +80,7 @@ internal class LiveModelSession(
     private val toolset: LiveToolset,
     private val playout: LivePlayout,
     private val frameProvider: suspend () -> ByteArray?,
+    private val visionAccess: LiveFrameAccess,
     private val onSessionFailed: (String) -> Unit = {},
     private val wsUrlOverride: String? = null,
 ) : LiveSession {
@@ -95,7 +96,8 @@ internal class LiveModelSession(
 
     private val scope = CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]))
     private val inputRate = if (protocol == LiveProtocol.GEMINI) 16_000 else 24_000
-    private val micResampler = PcmResampler(16_000, inputRate)
+    private var micWindow: Any? = null
+    private var micResampler = PcmResampler(16_000, inputRate)
 
     // Coalesce microphone audio to ~40 ms frames and hold early speech while the handshake finishes.
     private val micLock = Any()
@@ -123,7 +125,8 @@ internal class LiveModelSession(
     @Volatile
     private var resumptionHandle: String? = null
     @Volatile
-    private var latestFrame: ByteArray? = null
+    private var heldFrame: Pair<Any, ByteArray>? = null
+    private val latestFrame: ByteArray? get() = heldFrame?.takeIf { visionAccess.permits(it.first) }?.second
     private var legacyRealtimeRetried = false
     private var carryByte = -1
     @Volatile
@@ -184,7 +187,16 @@ internal class LiveModelSession(
     /** 16 kHz mono PCM from the glasses' s0 Opus microphone stream. */
     override fun hearPcm16k(samples: ShortArray) {
         if (closed.load() || samples.isEmpty()) return
+        val window = visionAccess.snapshot() ?: return
         val bytes = synchronized(micLock) {
+            if (!visionAccess.permits(window)) return
+            if (micWindow !== window) {
+                micWindow = window
+                micResampler = PcmResampler(16_000, inputRate)
+                micStaging = ByteArray(0)
+                earlyAudio.clear()
+                earlyBytes = 0
+            }
             if (mic.hear(samples)) wantsFrame.trySend(Unit)
             val resampled = micResampler.push(samples)
             if (resampled.isEmpty()) return
@@ -202,7 +214,7 @@ internal class LiveModelSession(
             }
             chunk
         }
-        sendAudioChunk(bytes)
+        sendAudioChunk(window, bytes)
     }
 
     override fun close() {
@@ -339,7 +351,7 @@ internal class LiveModelSession(
         if (closed.load()) return
         val pending = synchronized(micLock) {
             ready = true
-            val copy = earlyAudio.toList()
+            val copy = micWindow to earlyAudio.toList()
             earlyAudio.clear()
             earlyBytes = 0
             copy
@@ -347,11 +359,11 @@ internal class LiveModelSession(
         readyAtMs = nanoTime() / 1_000_000
         readyDeferred.complete(Unit)
         playout.note("Live AI: $model is listening")
-        for (chunk in pending) sendAudioChunk(chunk)
+        pending.first?.let { window -> for (chunk in pending.second) sendAudioChunk(window, chunk) }
         wantsFrame.trySend(Unit)
     }
 
-    private fun sendAudioChunk(pcmBytes: ByteArray) {
+    private fun sendAudioChunk(window: Any, pcmBytes: ByteArray) {
         val socket = ws ?: return
         if (!ready || closed.load() || pcmBytes.isEmpty()) return
         val b64 = Base64.encode(pcmBytes)
@@ -363,15 +375,18 @@ internal class LiveModelSession(
             LiveProtocol.OPENAI_GPT_LIVE -> JSONObject().put("type", "session.input_audio.append").put("audio", b64)
             LiveProtocol.OPENAI_REALTIME -> JSONObject().put("type", "input_audio_buffer.append").put("audio", b64)
         }
-        socket.send(msg.toString())
+        visionAccess.commit(window) { if (ws === socket && !closed.load() && ready) socket.send(msg.toString()) }
     }
 
     /** Keeps [latestFrame] fresh. Gemini is sent each: one a second while the wearer talks, fewer in silence, the next at once as they start. */
     private suspend fun refreshFrames() {
         while (scope.isActive && !closed.load()) {
-            val jpeg = runCatching { frameProvider() }.getOrNull()
-            if (jpeg != null) {
-                latestFrame = jpeg
+            val window = visionAccess.snapshot()
+            val jpeg = try { visionAccess.read(window, frameProvider) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { null }
+            if (window != null && jpeg != null) {
+                heldFrame = window to jpeg
                 val socket = ws
                 if (protocol == LiveProtocol.GEMINI && ready && socket != null) {
                     val b64 = Base64.encode(jpeg)
@@ -379,7 +394,7 @@ internal class LiveModelSession(
                         "realtimeInput",
                         JSONObject().put("video", JSONObject().put("mimeType", "image/jpeg").put("data", b64)),
                     )
-                    socket.send(msg.toString())
+                    visionAccess.commit(window) { if (ws === socket) socket.send(msg.toString()) }
                 }
             }
             delay(FRAME_MS)
@@ -567,8 +582,10 @@ internal class LiveModelSession(
         }
         json.optJSONObject("toolCall")?.optJSONArray("functionCalls")?.objects()?.takeIf { it.isNotEmpty() }?.let { calls ->
             activeToolCalls.incrementAndFetch()
+            val window = visionAccess.snapshot()
             val job = scope.launch {
                 try {
+                    if (!visionAccess.permits(window) || window == null) return@launch
                     val responses = JSONArray()
                     for (call in calls) {
                         val name = call.optString("name")
@@ -576,7 +593,9 @@ internal class LiveModelSession(
                         // Gemini took it back: the wearer talked over it.
                         if (id in handledCallIds) continue
                         val args = call.optJSONObject("args") ?: JSONObject()
-                        val outcome = runToolAndRecord(name, args)
+                        if (!visionAccess.permits(window)) return@launch
+                        val outcome = runToolAndRecord(name, args, window)
+                        if (!visionAccess.permits(window)) return@launch
                         if (id in handledCallIds) continue
                         if (!outcome.result.isError) {
                             for (pic in outcome.result.pictures) {
@@ -584,7 +603,7 @@ internal class LiveModelSession(
                                     "realtimeInput",
                                     JSONObject().put("video", JSONObject().put("mimeType", "image/jpeg").put("data", Base64.encode(pic))),
                                 )
-                                if (socket === ws) socket.send(mediaMsg.toString())
+                                visionAccess.commit(window) { if (socket === ws) socket.send(mediaMsg.toString()) }
                             }
                         }
                         val text = outcome.result.text
@@ -596,7 +615,7 @@ internal class LiveModelSession(
                     }
                     // On another connection the session knows nothing of these calls.
                     if (responses.length() > 0 && socket === ws) {
-                        socket.send(JSONObject().put("toolResponse", JSONObject().put("functionResponses", responses)).toString())
+                        visionAccess.commit(window) { socket.send(JSONObject().put("toolResponse", JSONObject().put("functionResponses", responses)).toString()) }
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -791,22 +810,25 @@ internal class LiveModelSession(
     }
 
     private fun runOpenAiToolCalls(socket: WebSocket, calls: List<CallSpec>, itemCreateType: String) {
+        val window = visionAccess.snapshot() ?: return
         activeToolCalls.incrementAndFetch()
         scope.launch {
             try {
                 val pictures = ArrayList<Pair<String, ByteArray>>()
                 for (call in calls) {
                     val args = runCatching { JSONObject(call.arguments) }.getOrDefault(JSONObject())
-                    val outcome = runToolAndRecord(call.name, args)
+                    if (!visionAccess.permits(window)) return@launch
+                    val outcome = runToolAndRecord(call.name, args, window)
+                    if (!visionAccess.permits(window)) return@launch
                     val result = outcome.result
                     if (takesPictures) result.pictures.mapTo(pictures) { (if (outcome.photo != null) CURRENT_VIEW else "What ${call.name} returned.") to it }
                     val outItem = JSONObject()
                         .put("type", "function_call_output")
                         .put("call_id", call.id)
                         .put("output", if (takesPictures || result.pictures.isEmpty()) result.text else "${result.text}\n[Visor: $UNSEEN]")
-                    socket.send(JSONObject().put("type", itemCreateType).put("item", outItem).toString())
+                    visionAccess.commit(window) { socket.send(JSONObject().put("type", itemCreateType).put("item", outItem).toString()) }
                 }
-                for ((label, picture) in pictures) sendImageItem(socket, itemCreateType, picture, label)
+                for ((label, picture) in pictures) sendImageItem(socket, itemCreateType, picture, window, label)
                 playout.awaitAudioIdle()
                 // Another answer can be under way since, after an interruption: the server makes one at a time.
                 withTimeoutOrNull(OTHER_ANSWER_MS) { while (response.isNotEmpty()) delay(100) }
@@ -823,13 +845,15 @@ internal class LiveModelSession(
         }
     }
 
-    private suspend fun runToolAndRecord(name: String, args: JSONObject): LiveToolOutcome {
-        val latest = if (vision) runCatching { frameProvider() }.getOrNull()?.also { latestFrame = it } ?: latestFrame else null
+    private suspend fun runToolAndRecord(name: String, args: JSONObject, window: Any): LiveToolOutcome {
+        val latest = if (vision) visionAccess.read(window, frameProvider) else null
+        check(visionAccess.permits(window)) { "Live session changed" }
         // The question it is for: the wearer may ask another, or end the session, before the tool has ended.
         val turn = synchronized(stateLock) { ensureTurnLocked() }
         val did = Deeds()
         try {
             val outcome = toolset.call(name, args, latest, did)
+            check(visionAccess.permits(window)) { "Live session changed" }
             if (outcome.photo != null) synchronized(stateLock) { turn.photo = outcome.photo }
             return outcome
         } finally {
@@ -846,25 +870,27 @@ internal class LiveModelSession(
     private fun sendVisionFrame(socket: WebSocket, itemCreateType: String) {
         val now = currentTimeMillis()
         if (now - lastVisionSentMs < MIN_VISION_GAP_MS) return
+        val window = visionAccess.snapshot() ?: return
         lastVisionSentMs = now
         scope.launch {
-            val jpeg = runCatching { frameProvider() }.getOrNull()?.also { latestFrame = it } ?: latestFrame ?: return@launch
+            val jpeg = visionAccess.read(window, frameProvider) ?: return@launch
+            heldFrame = window to jpeg
             synchronized(stateLock) {
                 val turn = ensureTurnLocked()
                 if (turn.photo == null) turn.photo = jpeg
                 syncTurnLocked(turn)
             }
-            sendImageItem(socket, itemCreateType, jpeg)
+            sendImageItem(socket, itemCreateType, jpeg, window)
         }
     }
 
-    private fun sendImageItem(socket: WebSocket, itemCreateType: String, jpeg: ByteArray, label: String = CURRENT_VIEW) {
+    private fun sendImageItem(socket: WebSocket, itemCreateType: String, jpeg: ByteArray, window: Any, label: String = CURRENT_VIEW) {
         val dataUrl = "data:image/jpeg;base64," + Base64.encode(jpeg)
         val content = JSONArray()
             .put(JSONObject().put("type", "input_text").put("text", label))
             .put(JSONObject().put("type", "input_image").put("image_url", dataUrl))
         val item = JSONObject().put("type", "message").put("role", "user").put("content", content)
-        socket.send(JSONObject().put("type", itemCreateType).put("item", item).toString())
+        visionAccess.commit(window) { if (ws === socket) socket.send(JSONObject().put("type", itemCreateType).put("item", item).toString()) }
     }
 
     private fun scheduleGptLiveTurnEnd() {
