@@ -513,7 +513,11 @@ class GlassesEars(
 fun speechTag(locale: Locale): String = when {
     locale.country.isNotEmpty() -> locale.toLanguageTag()
     locale.language.isEmpty() -> "en-US"
-    else -> ULocale.addLikelySubtags(ULocale.forLocale(locale)).country.let { if (it.isEmpty()) locale.language else "${locale.language}-$it" }
+    else -> ULocale.addLikelySubtags(ULocale.forLocale(locale)).country.let { region ->
+        // Filling a missing region must preserve an explicitly requested script (e.g. sr-Latn).
+        if (region.isEmpty()) locale.toLanguageTag()
+        else Locale.Builder().setLanguageTag(locale.toLanguageTag()).setRegion(region).build().toLanguageTag()
+    }
 }
 
 internal fun recognizeIntent(tag: String): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)

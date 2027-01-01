@@ -199,6 +199,14 @@ class InstalledGlassesSpeechTest {
         assertEquals(1, deaf); assertEquals(1, done)
     }
 
+    @Test fun explicitScriptPreservedWhenLanguageHasNoRegion() {
+        begin(locale = Locale.forLanguageTag("sr-Latn"))
+        val r = source(); val os = shadowOf(r)
+        os.triggerSupportResult(packs("sr-Cyrl", "sr-Latn-RS")); main.idle()
+        assertSame(r, source())
+        assertEquals("sr-Latn-RS", os.lastRecognizerIntent.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE))
+    }
+
     @Test fun differentScriptsAreNotSubstituted() {
         begin(locale = Locale.forLanguageTag("sr-Latn"))
         val r = source(); val os = shadowOf(r)
