@@ -24,9 +24,13 @@ fun main(args: Array<String>) = runBlocking {
         synthetic.writeText("abc")
         val hash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         check(verifiedCheckpoint(synthetic, 3, hash))
+        check(restoredCheckpoint(verifiedCheckpoint(synthetic, 3, hash), 42) == RestoreAction.KEEP_FINAL)
         synthetic.writeText("abd")
         check(!verifiedCheckpoint(synthetic, 3, hash))
         check(!verifiedCheckpoint(synthetic, 4, hash))
+        check(restoredCheckpoint(verifiedCheckpoint(synthetic, 3, hash), 42) == RestoreAction.FOLLOW_DOWNLOAD)
+        check(restoredCheckpoint(verifiedCheckpoint(synthetic, 4, hash), -1) == RestoreAction.RETRY)
+        println("PASS: verified restored file beats stale download; invalid final resumes pending download or requires retry")
     } finally { synthetic.delete() }
     val events = mutableListOf<String>()
     val engines = PhoneEngineSlot<LiteModel>({ id ->
@@ -112,6 +116,13 @@ fun main(args: Array<String>) = runBlocking {
 
 /** A turn still writing must not have its engine replaced; an old timer must not drop the new one. */
 private suspend fun slotRegression() = coroutineScope {
+    val backends = mutableListOf<Boolean>()
+    val started = listOf(true, false).firstNotNullOfOrNull { gpu ->
+        tryPhoneBackend { backends += gpu; if (gpu) throw UnsatisfiedLinkError("synthetic backend"); "CPU" }
+    }
+    check(started == "CPU" && backends == listOf(true, false))
+    check(tryPhoneBackend<String> { throw NoClassDefFoundError("synthetic missing runtime") } == null)
+    check(runCatching { tryPhoneBackend<String> { throw CancellationException() } }.exceptionOrNull() is CancellationException)
     val events = mutableListOf<String>()
     val engines = PhoneEngineSlot<String>({ events += "open:$it"; it }, { events += "close:$it" })
     val arrived = CompletableDeferred<Unit>()

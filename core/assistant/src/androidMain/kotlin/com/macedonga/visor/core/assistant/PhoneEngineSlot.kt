@@ -43,3 +43,14 @@ internal class PhoneEngineSlot<T : Any>(
         currentId = null
     }
 }
+
+/** Recoverable driver/library refusal. Cancellation and fatal process errors must not become CPU retries. */
+internal fun <T : Any> tryPhoneBackend(start: () -> T): T? = try {
+    start()
+} catch (e: kotlinx.coroutines.CancellationException) {
+    throw e
+} catch (_: LinkageError) {
+    null
+} catch (_: Exception) {
+    null
+}

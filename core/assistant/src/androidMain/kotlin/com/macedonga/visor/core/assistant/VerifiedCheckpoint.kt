@@ -16,3 +16,11 @@ internal suspend fun verifiedCheckpoint(file: java.io.File, bytes: Long, expecte
     }
     return digest.digest().joinToString("") { "%02x".format(it) } == expected
 }
+
+/** A verified promoted file wins over stale DownloadManager metadata after process death. */
+internal enum class RestoreAction { KEEP_FINAL, FOLLOW_DOWNLOAD, RETRY }
+internal fun restoredCheckpoint(verified: Boolean, downloadId: Long): RestoreAction = when {
+    verified -> RestoreAction.KEEP_FINAL
+    downloadId >= 0 -> RestoreAction.FOLLOW_DOWNLOAD
+    else -> RestoreAction.RETRY
+}

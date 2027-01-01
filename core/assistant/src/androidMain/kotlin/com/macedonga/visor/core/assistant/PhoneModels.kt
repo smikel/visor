@@ -52,7 +52,7 @@ class PhoneModels(private val context: Context) : OnPhone {
     private fun part(model: PhoneModel) = File(folder, file(model).name + ".part")
 
     private val _state = MutableStateFlow(
-        models.associate { it.id to if (file(it).length() == it.bytes) ModelState.Checking else ModelState.Absent },
+        models.associate { it.id to if (file(it).isFile) ModelState.Checking else ModelState.Absent },
     )
     override val state: StateFlow<Map<String, ModelState>> = _state.asStateFlow()
 
@@ -77,10 +77,20 @@ class PhoneModels(private val context: Context) : OnPhone {
             val job = currentCoroutineContext()[Job]
             synchronized(this@PhoneModels) {
                 if (isActive && checking[model.id] === job) {
-                    if (!ok) file(model).delete()
-                    set(model, if (!ok) ModelState.Failed()
-                        else if (prefs.getInt(counter(CPU_TRIES, model.id), 0) >= TRIES) ModelState.Broken
-                        else ModelState.Ready)
+                    val pending = prefs.getLong(DOWNLOAD + model.id, -1)
+                    if (!ok) file(model).delete() // Also release a wrong-sized orphan for a new download.
+                    when (restoredCheckpoint(ok, pending)) {
+                        RestoreAction.KEEP_FINAL -> {
+                            if (pending >= 0) {
+                                // Android owns the .part destination, not the verified final name.
+                                prefs.edit().remove(DOWNLOAD + model.id).apply()
+                                downloads.remove(pending)
+                            }
+                            set(model, if (prefs.getInt(counter(CPU_TRIES, model.id), 0) >= TRIES) ModelState.Broken else ModelState.Ready)
+                        }
+                        RestoreAction.FOLLOW_DOWNLOAD -> follow(model)
+                        RestoreAction.RETRY -> set(model, ModelState.Failed())
+                    }
                     checking.remove(model.id)
                 }
             }
@@ -99,8 +109,8 @@ class PhoneModels(private val context: Context) : OnPhone {
             }
         })
         models.forEach { model ->
-            if (prefs.contains(DOWNLOAD + model.id)) follow(model)
-            else if (_state.value[model.id] == ModelState.Checking) checkInstalled(model)
+            if (_state.value[model.id] == ModelState.Checking) checkInstalled(model)
+            else if (prefs.contains(DOWNLOAD + model.id)) follow(model)
         }
     }
 
@@ -254,18 +264,15 @@ class PhoneModels(private val context: Context) : OnPhone {
             prefs.edit().putInt(counter, before + 1).commit()
             val chip = if (gpu) "graphics chip" else "processor"
             val began = System.nanoTime()
-            try {
-                val started = LiteModel(path, cache, gpu)
+            currentCoroutineContext().ensureActive()
+            val started = tryPhoneBackend { LiteModel(path, cache, gpu) }
+            if (started != null) {
                 prefs.edit().putInt(counter, 0).commit()
                 _notes.tryEmit("${model.title} started on the $chip in ${(System.nanoTime() - began) / 1_000_000} ms")
                 return started
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _notes.tryEmit("${model.title} does not start on the $chip: ${e.message}")
-                // One that refuses does so every time.
-                prefs.edit().putInt(counter, TRIES).commit()
             }
+            _notes.tryEmit("${model.title} could not start on the $chip")
+            prefs.edit().putInt(counter, TRIES).commit()
         }
         set(model, ModelState.Broken)
         error("${model.title} does not start on this phone")
