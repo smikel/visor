@@ -261,11 +261,17 @@ class PhoneModels(private val context: Context) : OnPhone {
             val counter = counter(tries, id)
             val before = prefs.getInt(counter, 0)
             if (before >= TRIES) continue
+            currentCoroutineContext().ensureActive()
             prefs.edit().putInt(counter, before + 1).commit()
             val chip = if (gpu) "graphics chip" else "processor"
             val began = System.nanoTime()
-            currentCoroutineContext().ensureActive()
-            val started = tryPhoneBackend { LiteModel(path, cache, gpu) }
+            val started = try {
+                tryPhoneBackend { LiteModel(path, cache, gpu) }
+            } catch (e: CancellationException) {
+                // A cleanly returned cancellation is not a driver process death.
+                prefs.edit().putInt(counter, before).commit()
+                throw e
+            }
             if (started != null) {
                 prefs.edit().putInt(counter, 0).commit()
                 _notes.tryEmit("${model.title} started on the $chip in ${(System.nanoTime() - began) / 1_000_000} ms")
