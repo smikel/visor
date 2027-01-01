@@ -22,6 +22,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowMediaCodec
 import org.robolectric.shadows.ShadowSpeechRecognizer
+import org.robolectric.util.ReflectionHelpers
 
 /** Real GlassesEars lifecycle, with only Android recognition and codec hardware shadowed. No user audio. */
 @RunWith(RobolectricTestRunner::class)
@@ -48,6 +49,7 @@ class InstalledGlassesSpeechTest {
         return e
     }
 
+    private fun onDevice(ears: GlassesEars): Boolean = ReflectionHelpers.getField(ears, "usingOnDevice")
     private fun source() = requireNotNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer())
     private fun packs(vararg langs: String) = RecognitionSupport.Builder().apply { langs.forEach { addInstalledOnDeviceLanguage(it) } }.build()
     private fun transcript(text: String) = Bundle().apply {
@@ -65,6 +67,7 @@ class InstalledGlassesSpeechTest {
             assertNull(os.lastRecognizerIntent)
             os.triggerSupportResult(packs(pack)); main.idle()
             assertSame(r, source())
+            assertTrue(onDevice(e))
             assertEquals(pack, os.lastRecognizerIntent.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE))
             assertNull(os.latestModelDownloadIntent)
             e.stop(); main.idle()
@@ -101,13 +104,13 @@ class InstalledGlassesSpeechTest {
     }
 
     @Test fun ordinaryFallbackRetryDoesNotReturnToKnownMissingDeviceLanguage() {
-        begin(strict = false)
+        val e = begin(strict = false)
         val local = source(); val os = shadowOf(local)
         os.triggerSupportResult(packs("fr-FR")); main.idle()
-        val usual = source(); assertNotSame(local, usual)
+        val usual = source(); assertNotSame(local, usual); assertFalse(onDevice(e))
         shadowOf(usual).triggerOnError(SpeechRecognizer.ERROR_RECOGNIZER_BUSY)
         main.idleFor(Duration.ofMillis(201))
-        val retry = source(); assertNotSame(usual, retry)
+        val retry = source(); assertNotSame(usual, retry); assertFalse(onDevice(e))
         // The retry must start the usual service immediately, rather than restart the offline probe.
         assertNotNull(shadowOf(retry).lastRecognizerIntent)
         assertEquals("en-US", shadowOf(retry).lastRecognizerIntent.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE))
