@@ -3,7 +3,7 @@ package com.macedonga.visor.core.assistant
 import kotlin.io.encoding.Base64
 
 /** A fresh, deliberately narrow local inference path: no Brain prompt, memory, history, tools or remote fallback. */
-internal data class TravelSelection(val local: Boolean, val model: String, val vision: Boolean)
+internal data class TravelSelection(val local: Boolean, val model: String, val vision: Boolean, val epoch: String)
 
 internal suspend fun answerTravelLocal(
     phone: OnPhone,
@@ -13,7 +13,7 @@ internal suspend fun answerTravelLocal(
     photo: (suspend () -> ByteArray)? = null,
 ): String {
     require(question.isNotBlank() && question.length <= 9000)
-    val model = phone.models.firstOrNull { it.id == selected.model && selected.local }
+    val model = phone.models.firstOrNull { it.id == selected.model && selected.local && selected.epoch.isNotBlank() }
         ?: error("Select a downloaded phone model")
     fun checkReady() {
         check(current() == selected && phone.state.value[model.id] == ModelState.Ready) { "Local model selection changed or is not ready" }

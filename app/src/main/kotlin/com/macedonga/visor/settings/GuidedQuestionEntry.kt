@@ -38,7 +38,9 @@ internal fun GuidedQuestionEntry(
     var onlineSession by remember { mutableStateOf<AssistantConfig?>(null) }
     val canSend = config.supportsOneShotOnline && online && allowed
     val advice = recommendQuestion(kind, ready != null, ready?.sees == true, canSend)
-    PrivateQuestionEntry(phone, ready, library)
+    // A rapid A→B→A may be delivered in one recomposition. Do not retain a private
+    // dialog or its in-flight result merely because the final model ID matches A again.
+    key(config.routeEpoch) { PrivateQuestionEntry(phone, ready, library) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(stringResource(R.string.route_title), style = MaterialTheme.typography.titleMedium)
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {

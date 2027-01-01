@@ -1,6 +1,6 @@
 package com.macedonga.visor.core.assistant
 
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 
 private class Phone : OnPhone by NoPhoneModels {
@@ -8,7 +8,7 @@ private class Phone : OnPhone by NoPhoneModels {
     override val state = MutableStateFlow<Map<String, ModelState>>(mapOf("local" to ModelState.Ready, "text" to ModelState.Ready))
     var calls = 0
     var response = chatAnswer("A local response")
-    var route: (() -> Unit)? = null
+    var route: (suspend () -> Unit)? = null
     override suspend fun respond(id: String, body: JSONObject, heard: (JSONObject) -> Unit): JSONObject {
         calls++
         check(id == "local")
@@ -24,7 +24,7 @@ private class Phone : OnPhone by NoPhoneModels {
 }
 fun main() = runBlocking {
     val phone = Phone()
-    val local = TravelSelection(true, "local", true)
+    val local = TravelSelection(true, "local", true, "A1")
     var selected = local
     suspend fun ask(photo: (suspend () -> ByteArray)? = null) = answerTravelLocal(phone, selected, { selected }, "Translate", photo)
     check(ask() == "A local response")
@@ -52,5 +52,33 @@ fun main() = runBlocking {
     phone.response = chatAnswer("A response from a changed model")
     phone.route = { selected = local.copy(model = "text") }
     check(runCatching { ask() }.isFailure)
+    // A1 and A2 share the same model/provider/vision values. A delayed image must not even
+    // enter the backend; an already-running A1 inference must not publish into A2.
+    val second = local.copy(model = "text", epoch = "B")
+    val returned = local.copy(epoch = "A2")
+    selected = local
+    phone.route = null
+    val before = phone.calls
+    val photoStarted = CompletableDeferred<Unit>()
+    val photoMayFinish = CompletableDeferred<Unit>()
+    val stalePhoto = async(start = CoroutineStart.UNDISPATCHED) {
+        runCatching { ask { photoStarted.complete(Unit); photoMayFinish.await(); byteArrayOf(1,2,3) } }
+    }
+    photoStarted.await()
+    selected = second; selected = returned
+    photoMayFinish.complete(Unit)
+    check(stalePhoto.await().isFailure && phone.calls == before)
+    selected = local
+    val engineStarted = CompletableDeferred<Unit>()
+    val engineMayFinish = CompletableDeferred<Unit>()
+    phone.route = { engineStarted.complete(Unit); engineMayFinish.await() }
+    val staleAnswer = async(start = CoroutineStart.UNDISPATCHED) { runCatching { ask() } }
+    engineStarted.await()
+    selected = second; selected = returned
+    engineMayFinish.complete(Unit)
+    check(staleAnswer.await().isFailure && phone.calls == before + 1)
+    phone.response = chatAnswer("Fresh A2 answer"); phone.route = null
+    check(ask() == "Fresh A2 answer" && phone.calls == before + 2)
+    println("PASS: delayed travel photo blocked before inference; delayed A1 answer rejected; fresh A2 accepted")
     println("Production travel route: private text/photo, no tools/history, missing models, invalid answers, selection races passed")
 }

@@ -918,6 +918,10 @@ class Assistant(
         scope.launch { brain.agents.notes.collect { say("Agents: $it") } }
         scope.launch { onPhone.notes.collect { say("On this phone: $it") } }
         scope.launch {
+            store.config.map { c -> if (c.enabled && (c.localOnly || c.withoutInternet)) c.onPhone else null }
+                .distinctUntilChanged().collectLatest { onPhone.selectionChanged(it) }
+        }
+        scope.launch {
             onPhone.state.collect { all ->
                 val here = all.filterValues { it == ModelState.Ready }.keys
                 val c = store.config.value
@@ -3531,9 +3535,10 @@ class Assistant(
     fun stopErrands() = brain.errands.stopAll()
 
     /** Travel requests have no cloud route, tool access, conversation history or diary write. */
-    suspend fun askTravel(question: String, photoId: String?): String {
-        fun selection() = store.config.value.let { TravelSelection(it.localOnly, it.onPhone, it.vision) }
+    suspend fun askTravel(question: String, photoId: String?, expectedEpoch: String): String {
+        fun selection() = store.config.value.let { TravelSelection(it.localOnly, it.onPhone, it.vision, it.routeEpoch) }
         val selected = selection()
+        check(selected.epoch == expectedEpoch && expectedEpoch.isNotBlank()) { "Travel question belongs to an earlier selection" }
         return withTimeout(PHONE_BUDGET_MS) {
             answerTravelLocal(brain.onPhone, selected, ::selection, question, photoId?.let { id ->
                 suspend {

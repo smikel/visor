@@ -37,7 +37,7 @@ interface MetaAi {
     /** The conversation a question asked now goes on, while one is still open. */
     fun openConversation(): String?
     fun ask(question: String, conversation: String?)
-    suspend fun askTravel(question: String, photoId: String?): String = error("Travel AI unavailable")
+    suspend fun askTravel(question: String, photoId: String?, expectedEpoch: String): String = error("Travel AI unavailable")
     fun askAgain(id: String)
     fun writeLines(date: LocalDate)
     fun delete(ids: Set<String>)

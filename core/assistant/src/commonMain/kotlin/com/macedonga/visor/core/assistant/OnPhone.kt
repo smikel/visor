@@ -58,6 +58,9 @@ interface OnPhone {
     /** What the models do, for the event log. */
     val notes: Flow<String> get() = emptyFlow()
 
+    /** Release the previous checkpoint when the wearer changes route, even before asking a new question. */
+    suspend fun selectionChanged(keep: String?) = Unit
+
     /** Starts [id] ahead of a question: that takes seconds. */
     fun warm(id: String)
 
