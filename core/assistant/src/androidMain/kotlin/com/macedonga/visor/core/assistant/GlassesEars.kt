@@ -12,6 +12,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.speech.RecognitionSupport
+import android.speech.RecognitionSupportCallback
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -44,12 +46,18 @@ class GlassesEars(
     private val localOnly: Boolean = false,
     /** No more words will come, though the stream goes on. */
     private val onDeaf: () -> Unit = {},
+    private val routeCurrent: () -> Boolean = { true },
 ) : Ears {
     private val main = Handler(Looper.getMainLooper())
 
     // On-device models go by language and region: the glasses say "en", the phone may hold "en-GB" only.
     private var tag = speechTag(locale)
     private var recognizer: SpeechRecognizer? = null
+    private var deviceLanguageChecked = false
+    private var deviceTag = tag
+    private var supportTimeout: Runnable? = null
+    @Volatile
+    private var cancelled = false
     private var pipe: Array<ParcelFileDescriptor>? = null
     private var writer: Thread? = null
     private val queue = LinkedBlockingQueue<ShortArray>(800)
@@ -91,8 +99,9 @@ class GlassesEars(
 
     /** From now on audio is taken; the recogniser starts on the main thread and reads what was queued meanwhile. */
     override fun start() {
-        if (accepting || closed) return
-        fun serviceAvailable() = if (localOnly) SpeechRecognizer.isOnDeviceRecognitionAvailable(context) else SpeechRecognizer.isRecognitionAvailable(context)
+        if (accepting || closed || cancelled) return
+        if (!routeCurrent()) { main.post { close() }; return }
+        fun serviceAvailable() = if (localOnly) SpeechRecognizer.isOnDeviceRecognitionAvailable(context) else SpeechRecognizer.isOnDeviceRecognitionAvailable(context) || SpeechRecognizer.isRecognitionAvailable(context)
         val canRecognize = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             serviceAvailable() &&
             context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -147,6 +156,7 @@ class GlassesEars(
 
     /** Everything stops now, results or not. */
     override fun stop() {
+        cancelled = true
         accepting = false
         main.post { close() }
     }
@@ -197,27 +207,79 @@ class GlassesEars(
         }
     }
 
+    /** On the main thread: late callbacks from a cancelled turn or replaced recogniser cannot act. */
+    private fun current(r: SpeechRecognizer): Boolean {
+        if (closed || cancelled || recognizer !== r) return false
+        if (!routeCurrent()) {
+            close()
+            return false
+        }
+        return true
+    }
+
     private fun listen() {
-        if (closed) return
-        // The glasses' language, or a held model of the same language while its own downloads (SpeechModels, at launch).
-        tag = SpeechModels.pick(locale)
-        // On the phone if it holds the language, else the phone's usual recogniser.
-        val route = recognitionRoute(localOnly, (localOnly || (!avoidOnDevice && tag !in notOnDevice)) && SpeechRecognizer.isOnDeviceRecognitionAvailable(context))
+        if (closed || cancelled) return
+        if (!routeCurrent()) return close()
+        // Local-only is pinned when the ears are constructed; ordinary mode still prefers the phone.
+        val route = recognitionRoute(localOnly, (localOnly || !avoidOnDevice) && SpeechRecognizer.isOnDeviceRecognitionAvailable(context))
         val onDevice = route == RecognitionRoute.DEVICE
         if (route == RecognitionRoute.UNAVAILABLE) {
             onProblem("no on-device recogniser; type the question on the phone")
             return giveUp()
         }
-        val r = recognizer ?: try {
+        val r = try {
             if (onDevice) SpeechRecognizer.createOnDeviceSpeechRecognizer(context) else SpeechRecognizer.createSpeechRecognizer(context)
         } catch (_: RuntimeException) {
             onProblem("speech recognition is unavailable; type the question on the phone")
             return giveUp()
-        }.also {
-            recognizer = it
-            usingOnDevice = onDevice
-            it.setRecognitionListener(Listener())
         }
+        recognizer = r
+        usingOnDevice = onDevice
+        // Check the installed packs once per initiated turn. No download call or new microphone capture.
+        if (onDevice && !deviceLanguageChecked) {
+            var pending = true
+            fun selected(installed: List<String>?) {
+                if (!pending || !current(r)) return
+                pending = false
+                supportTimeout?.let(main::removeCallbacks)
+                supportTimeout = null
+                deviceLanguageChecked = true
+                // Unknown support is not permission to use a network-capable recogniser in private mode.
+                val chosen = if (installed == null) speechTag(locale) else installedSpeechLanguage(speechTag(locale), installed)
+                if (chosen == null) {
+                    if (localOnly) {
+                        onProblem("install the offline speech language in Android settings or type the question; no online recognition was used")
+                        giveUp()
+                    } else {
+                        avoidOnDevice = true
+                        relisten()
+                    }
+                } else {
+                    deviceTag = chosen
+                    tag = chosen
+                    beginRecognition(r)
+                }
+            }
+            val timeout = Runnable { selected(null) }
+            supportTimeout = timeout
+            main.postDelayed(timeout, SUPPORT_TIMEOUT_MS)
+            try {
+                r.checkRecognitionSupport(recognizeIntent(speechTag(locale)), context.mainExecutor, object : RecognitionSupportCallback {
+                    override fun onSupportResult(support: RecognitionSupport) = selected(support.installedOnDeviceLanguages)
+                    override fun onError(error: Int) = selected(null)
+                })
+            } catch (_: RuntimeException) {
+                selected(null)
+            }
+        } else {
+            tag = if (onDevice) deviceTag else speechTag(locale)
+            beginRecognition(r)
+        }
+    }
+
+    private fun beginRecognition(r: SpeechRecognizer) {
+        if (!current(r)) return
+        r.setRecognitionListener(Listener(r))
         val (read, write) = ParcelFileDescriptor.createPipe().also { pipe = it }
         val intent = recognizeIntent(tag).apply {
             putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, read)
@@ -270,11 +332,12 @@ class GlassesEars(
         writer?.interrupt()
         pipe?.forEach { runCatching { it.close() } }
         pipe = null
-        recognizer?.let { r ->
+        supportTimeout?.let(main::removeCallbacks)
+        supportTimeout = null
+        recognizer.also { recognizer = null }?.let { r ->
             runCatching { r.stopListening() }
             r.destroy()
         }
-        recognizer = null
         if (!accepting) close()
     }
 
@@ -287,11 +350,12 @@ class GlassesEars(
         writer?.interrupt()
         pipe?.forEach { runCatching { it.close() } }
         pipe = null
-        recognizer?.let { r ->
+        supportTimeout?.let(main::removeCallbacks)
+        supportTimeout = null
+        recognizer.also { recognizer = null }?.let { r ->
             runCatching { r.stopListening() }
             r.destroy()
         }
-        recognizer = null
         decoder?.close()
         decoder = null
         onDone()
@@ -300,72 +364,78 @@ class GlassesEars(
     // When the last few sessions began: a recogniser that ends at once every time is not listening.
     private val starts = ArrayDeque<Long>()
 
-    /** A session that ended starts again on a fresh pipe while audio is taken. */
-    private fun ended() {
-        main.post {
-            if (!accepting) return@post close()
-            val now = System.currentTimeMillis()
-            starts.addLast(now)
-            while (starts.size > RESTARTS) starts.removeFirst()
-            if (starts.size == RESTARTS && now - starts.first() < RESTART_WINDOW_MS) {
-                onProblem("speech recognition keeps ending at once; stopped listening")
-                return@post giveUp()
+    /** Use a fresh client so old Binder callbacks cannot be delivered through its successor's listener. */
+    private fun relisten() {
+        if (closed || cancelled) return
+        if (!routeCurrent()) return close()
+        recognizer.also { recognizer = null }?.destroy()
+        pipe?.forEach { runCatching { it.close() } }
+        listen()
+    }
+
+    private inner class Listener(private val source: SpeechRecognizer) : RecognitionListener {
+        private var terminal = false
+        private fun active() = !terminal && current(source)
+        private fun later(wait: Long = 0, action: () -> Unit) {
+            main.postDelayed({ if (current(source)) action() }, wait)
+        }
+
+        /** A session that ended starts again on a fresh pipe while audio is taken. */
+        private fun ended() {
+            terminal = true
+            later {
+                if (!accepting) return@later close()
+                val now = System.currentTimeMillis()
+                starts.addLast(now)
+                while (starts.size > RESTARTS) starts.removeFirst()
+                if (starts.size == RESTARTS && now - starts.first() < RESTART_WINDOW_MS) {
+                    onProblem("speech recognition keeps ending at once; stopped listening")
+                    return@later giveUp()
+                }
+                relisten()
             }
-            relisten(fresh = false)
         }
-    }
 
-    /** Listening again on a fresh pipe; [fresh] on a new recogniser too. */
-    private fun relisten(fresh: Boolean) {
-        if (fresh) {
-            recognizer?.destroy()
-            recognizer = null
-        }
-        if (!closed) {
-            pipe?.forEach { runCatching { it.close() } }
-            listen()
-        }
-    }
-
-    private inner class Listener : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) = Unit
         override fun onBeginningOfSpeech() {
+            if (!active()) return
             speechFrom = clockMs
             quietSince = 0L
         }
         override fun onRmsChanged(rmsdB: Float) = Unit
         override fun onBufferReceived(buffer: ByteArray?) = Unit
         override fun onEndOfSpeech() {
+            if (!active()) return
             quietSince = SystemClock.elapsedRealtime()
         }
         override fun onPartialResults(partialResults: Bundle?) {
+            if (!active()) return
             val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
             if (!text.isNullOrEmpty()) onPartial?.invoke(text)
         }
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
 
         override fun onError(error: Int) {
+            if (!active()) return
+            terminal = true
             speechFrom = 0
-            // The phone has no model for this language yet: ask it to fetch one, and hear on its usual recogniser.
+            // A missing model never starts an automatic download. Local-only cannot switch services.
             if (usingOnDevice && (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED || error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE)) {
                 if (localOnly) {
                     onProblem("install the offline speech language in Android settings or type the question; no online recognition was used")
-                    main.post { giveUp() }
+                    later { giveUp() }
                     return
                 }
-                notOnDevice += tag
-                onProblem("no on-device speech model for ${tag}; asking the phone to download it, using its usual recogniser meanwhile")
-                main.post {
-                    SpeechModels.prepare(context, locale, onProblem)
-                    relisten(fresh = true)
-                }
+                avoidOnDevice = true
+                onProblem("no on-device speech model for ${tag}; using the phone's usual recogniser")
+                later { if (accepting) relisten() else close() }
                 return
             }
             // Refused for want of the microphone, as with Visor in the background: with direct audio on, the model still
             // gets the recording, so only the recogniser stops.
             if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS && keepAudio) {
                 onProblem("speech recognition for $tag was refused (no microphone in the background); the audio goes to the model")
-                main.post { giveUp() }
+                later { giveUp() }
                 return
             }
             // Silence ends a session and the next one listens on; anything else stops listening for good.
@@ -376,11 +446,11 @@ class GlassesEars(
                     // The service dropped its connection, or was still busy with the question before (#275): a fresh
                     // recogniser picks up where it was, and at last the phone's usual one.
                     val wait = RETRY_MS[failures++]
-                    avoidOnDevice = usingOnDevice && failures == RETRY_MS.size
+                    avoidOnDevice = avoidOnDevice || (usingOnDevice && failures == RETRY_MS.size)
                     onProblem("speech recognition error $error for $tag; trying again")
                     // What is said meanwhile stays in the queue for it.
                     writer?.interrupt()
-                    main.postDelayed({ relisten(fresh = true) }, wait)
+                    later(wait) { if (accepting) relisten() else close() }
                     return
                 }
             }
@@ -389,17 +459,21 @@ class GlassesEars(
                 SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> "speech recognition for $tag is unavailable; download its speech model or check the network"
                 else -> "speech recognition error $error for $tag; stopped listening"
             })
-            main.post { giveUp() }
+            later { giveUp() }
         }
 
         override fun onResults(results: Bundle?) {
+            if (!active()) return
             heard(results)
             ended()
         }
 
-        override fun onSegmentResults(segmentResults: Bundle) = heard(segmentResults)
+        override fun onSegmentResults(segmentResults: Bundle) {
+            if (active()) heard(segmentResults)
+        }
 
         override fun onEndOfSegmentedSession() {
+            if (!active()) return
             speechFrom = 0
             ended()
         }
@@ -417,6 +491,7 @@ class GlassesEars(
 
     private companion object {
         const val RATE = 16_000
+        const val SUPPORT_TIMEOUT_MS = 1_200L
         const val RESTARTS = 5
         const val RESTART_WINDOW_MS = 5_000L
         val RETRY_MS = longArrayOf(200, 800, 1_500)
@@ -431,8 +506,6 @@ class GlassesEars(
         const val MAX_RECORDED_SAMPLES = 30 * RATE
         const val SILENCE_FLOOR = 150
         val END = ShortArray(0)
-        /** Languages the on-device recogniser turned out not to hold, for the life of the process. */
-        val notOnDevice: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     }
 }
 

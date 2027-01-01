@@ -38,7 +38,7 @@ fun Assistant(
     apps: AppVoices,
 ): Assistant {
     val assistant = Assistant(
-        connection, PhoneEars(context) { store.config.value.localOnly }, voice, brain, store, diary, liveSession, liveFrame, camera, glassesPhotos, glassesVoice,
+        connection, PhoneEars(context, { store.config.value.localOnly }, { store.config.value.routeEpoch }), voice, brain, store, diary, liveSession, liveFrame, camera, glassesPhotos, glassesVoice,
         liveAiDetailed, liveAiVoiceOnly, followUps, hearing, processingTimeoutS, phone, display, cameraAction, apps,
         speechPrefs = context.getSharedPreferences("speech", Context.MODE_PRIVATE),
         appLocale = { context.resources.configuration.locales[0] },
@@ -61,8 +61,7 @@ fun Assistant(
 private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
 
 /** The Android phone's hearing: [GlassesEars] over its speech recogniser, and MediaCodec's Opus decoder. */
-private class PhoneEars(private val context: Context, private val localOnly: () -> Boolean) : SpeechIn {
-    private var lastSpeech = ""
+private class PhoneEars(private val context: Context, private val localOnly: () -> Boolean, private val routeEpoch: () -> String) : SpeechIn {
 
     override fun ears(
         locale: Locale,
@@ -72,13 +71,15 @@ private class PhoneEars(private val context: Context, private val localOnly: () 
         keepAudio: Boolean,
         strictLocal: Boolean,
         onDeaf: () -> Unit,
-    ): Ears = GlassesEars(context, locale, onUtterance, onProblem, onDone, keepAudio = keepAudio && !strictLocal, localOnly = strictLocal || localOnly(), onDeaf = onDeaf)
-
-    override fun prepare(locale: Locale, note: (String) -> Unit) {
-        if (localOnly() || speechTag(locale) == lastSpeech) return
-        lastSpeech = speechTag(locale)
-        SpeechModels.prepare(context, locale, note)
+    ): Ears {
+        val epoch = routeEpoch()
+        val local = localOnly()
+        return GlassesEars(context, locale, onUtterance, onProblem, onDone, keepAudio = keepAudio && !strictLocal,
+            localOnly = strictLocal || local, onDeaf = onDeaf, routeCurrent = { routeEpoch() == epoch && localOnly() == local })
     }
+
+    // Installed packs are checked read-only at the initiated turn; downloads remain the explicit language installer.
+    override fun prepare(locale: Locale, note: (String) -> Unit) = Unit
 
     override fun opusDecoder(): OpusDecoder = MediaOpusDecoder()
 

@@ -1,7 +1,7 @@
 name: On-phone Android review
 on:
   push:
-    branches: [review/visor-local-ai, review/stable-4.8-local, review/visor-e4b-20270101, review/visor-4.8-e4b]
+    branches: [review/visor-local-ai, review/stable-4.8-local, review/visor-e4b-20270101, review/visor-4.8-e4b, review/visor-speech-approved]
 permissions:
   contents: read
 concurrency:
