@@ -1,6 +1,7 @@
 package com.macedonga.visor.settings
 
 import com.macedonga.visor.core.assistant.*
+import java.awt.Font
 import java.awt.Color
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
@@ -49,6 +50,14 @@ fun main(args: Array<String>) = runBlocking {
         }
     }
     val selected = if (paths.size == 2) listOf("gemma-4-e2b", "gemma-4-e4b", "gemma-4-e2b") else listOf("gemma-4-e2b")
+    val qualityFailures = mutableListOf<String>()
+    suspend fun measure(label: String, sample: suspend () -> Unit) {
+        try { sample(); println("PASS: $label") }
+        catch (e: IllegalStateException) {
+            qualityFailures += "$label: ${e.message?.take(280)}"
+            println("QUALITY MISS: ${qualityFailures.last()}")
+        }
+    }
     try { for ((round, id) in selected.withIndex()) {
         val ask = PrivateQuestion(local)
         val text = ask.ask(id, "What is 17 plus 12? Give just the total in digits.")
@@ -57,6 +66,29 @@ fun main(args: Array<String>) = runBlocking {
         }
         println("PASS: text answered by $id (round ${round + 1})")
         if (round == 2) continue // A is really reopened, not just shown as active.
+        // A speech assistant reading a platform or price wrong can sound confident but be unusable.
+        // Score exact numeric fidelity independently of loading and simple shape recognition.
+        val expected = Regex("""(?i)\b(?:mardi|tuesday|tue)\b""")
+        fun checkTrip(reply: String) {
+            check(expected.containsMatchIn(reply) && Regex("""\b12(?:th)?\b""").containsMatchIn(reply) &&
+                Regex("""(?i)jan(?:vier|uary)?""").containsMatchIn(reply) && Regex("""\b0?9[:h.]40\b""").containsMatchIn(reply) &&
+                Regex("""\b3\b""").containsMatchIn(reply) && Regex("""\b18[.,]50\b""").containsMatchIn(reply)) {
+                "Wrong synthetic appointment: ${reply.take(240)}"
+            }
+        }
+        val promptTrip = "Reserved train: mardi 12 janvier, 09:40, quai 3, 18,50 €. " +
+            "State ONLY the weekday, day, month, departure time, platform and total for the reserved train."
+        measure("$id short itinerary") { checkTrip(ask.ask(id, promptTrip)) }
+        val background = (1..14).joinToString(" ") { "Alternative $it was not booked: lundi 11 janvier, 08:15, quai 7, 28,90 €." }
+        val longPrompt = "$background\n$promptTrip"
+        check(longPrompt.length <= PrivateQuestion.MAX_CHARS)
+        measure("$id distractor itinerary") { checkTrip(ask.ask(id, longPrompt)) }
+        measure("$id reads menu price beside a near-decoy") {
+            val dish = ask.ask(id, "Which amount is on the SAME line as LUNA? Reply with that price only.") { menu() }
+        check(Regex("""\b18[.,]50\b""").containsMatchIn(dish) && !Regex("""\b18[.,]05\b""").containsMatchIn(dish)) {
+            "Wrong price from synthetic menu: ${dish.take(140)}"
+        }
+        }
         // Identical question/anonymous byte attachment. Colour and shape are not given to the model.
         for (triangle in listOf(true, false)) {
             val prompt = "Describe the colour and shape of the object in this picture in one short sentence."
@@ -74,6 +106,7 @@ fun main(args: Array<String>) = runBlocking {
     } } finally { engines.releaseIfIdle(engines.lastUse) }
     check(events == selected.flatMap { listOf("open:$it", "close") }) { "Wrong native ownership transitions: $events" }
     println("PASS: $events")
+    check(qualityFailures.isEmpty()) { qualityFailures.joinToString("; ") }
 }
 
 /** A turn still writing must not have its engine replaced; an old timer must not drop the new one. */
@@ -95,6 +128,8 @@ private suspend fun slotRegression() = coroutineScope {
     engines.use("B") { check(it == "B") }
     engines.use("A") { check(it == "A") }
     engines.remove("B")
+    engines.keepOnly("A")
+    engines.keepOnly("B") // selection changed but no B question; release A now.
     engines.releaseIfIdle(engines.lastUse)
     check(events == listOf("open:A", "answered:A", "close:A", "open:B", "answered:B", "close:B", "open:A", "close:A"))
     println("PASS: overlapping A/B, stale eviction and full A/B/A ownership")
@@ -112,6 +147,19 @@ private fun jpeg(triangle: Boolean): ByteArray {
             g.color = Color.BLUE
             g.fillOval(48, 48, 288, 288)
         }
+    } finally { g.dispose() }
+    return ByteArrayOutputStream().use { out -> check(ImageIO.write(canvas, "jpeg", out)); out.toByteArray() }
+}
+
+private fun menu(): ByteArray {
+    val canvas = BufferedImage(640, 288, BufferedImage.TYPE_INT_RGB)
+    val g = canvas.createGraphics()
+    try {
+        g.color = Color.WHITE; g.fillRect(0, 0, canvas.width, canvas.height)
+        g.color = Color.BLACK; g.font = Font(Font.SANS_SERIF, Font.BOLD, 44)
+        g.drawString("MENU", 32, 60)
+        g.drawString("STELLA", 32, 150); g.drawString("18,05 €", 380, 150)
+        g.drawString("LUNA", 32, 230); g.drawString("18,50 €", 380, 230)
     } finally { g.dispose() }
     return ByteArrayOutputStream().use { out -> check(ImageIO.write(canvas, "jpeg", out)); out.toByteArray() }
 }

@@ -26,6 +26,7 @@ internal class PhoneEngineSlot<T : Any>(
         operation(checkNotNull(current))
     }
 
+    suspend fun keepOnly(id: String?) = gate.withLock { if (currentId != id) drop() }
     suspend fun remove(id: String) = gate.withLock { if (currentId == id) drop() }
     suspend fun releaseIfIdle(token: Long) = gate.withLock { if (lastUse == token) drop() }
 

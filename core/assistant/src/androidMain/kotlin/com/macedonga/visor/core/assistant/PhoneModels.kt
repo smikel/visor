@@ -201,8 +201,16 @@ class PhoneModels(private val context: Context) : OnPhone {
 
     // --- running -------------------------------------------------------------
 
-    override fun warm(id: String) {
-        if (state.value[id] == ModelState.Ready) scope.launch {
+    private var warming: Job? = null
+
+    override suspend fun selectionChanged(keep: String?) {
+        synchronized(this) { warming?.cancel(); warming = null }
+        engines.keepOnly(keep)
+    }
+
+    @Synchronized override fun warm(id: String) {
+        warming?.cancel()
+        if (state.value[id] == ModelState.Ready) warming = scope.launch {
             runCatching { engines.use(id) { } }.onSuccess { restSoon() }
         }
     }
