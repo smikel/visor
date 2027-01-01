@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -21,13 +22,21 @@ internal interface LiveAiHost {
     suspend fun event(id: Int, body: ByteArray)
 
     /** One turn: the model sees the camera and hears [question] (or [audio]); the answer is spoken as [subInteraction]. */
-    suspend fun answer(subInteraction: String, question: String, audio: ByteArray? = null)
+    suspend fun answer(subInteraction: String, question: String, audio: ByteArray?, routeEpoch: String)
 
     /** [subInteraction]'s answer stops being spoken. */
     fun hush(subInteraction: String)
 
     /** Whether [text] only tells the assistant to be quiet, in the language heard. */
     fun saysStop(text: String): Boolean
+
+    /** Whether [text] only asks for the end of Live AI. */
+    fun saysEnd(text: String): Boolean
+
+    /** Has the glasses end the session; false when they did not. */
+    suspend fun endSession(interaction: String): Boolean
+
+    val routeEpoch: String
 
     /** Whether turns send the recorded microphone audio straight to the model. */
     fun wantAudio(): Boolean
@@ -44,12 +53,21 @@ internal interface LiveAiHost {
     /** Says to the wearer that the live model went for good. */
     suspend fun sayLiveModelLost()
 
+    /** Says to the wearer that nothing hears them any more. */
+    suspend fun sayDeaf()
+
     /** Live AI hears the wearer now, for the first time in this session. The milliseconds of sound this plays, 0 for none. */
     fun ready(): Int
 
     /** Opens and closes the [LiveAiCamera]. */
     fun cameraOn()
     fun cameraOff()
+
+    /** The glasses paused the session, and their camera with it, or go on. */
+    fun cameraHold(on: Boolean)
+
+    /** Whether pictures come now. */
+    suspend fun cameraRuns(): Boolean
 
     /** The wearer set Live AI to voice only on the glasses. */
     val voiceOnly: Boolean
@@ -61,7 +79,10 @@ interface LiveAiCamera {
     fun on()
     fun off()
 
-    /** True once frames come. */
+    /** The glasses keep it paused, and start it again themselves. */
+    fun hold(on: Boolean)
+
+    /** Whether frames come, from now on. */
     val frames: Flow<Boolean>
 }
 
@@ -95,6 +116,14 @@ internal class LiveAi(
     @Volatile var voiceOnly = false
         private set
 
+    // IDs may repeat on reconnect. An input owner is never reused, even when the route returns to A.
+    private class Session(val id: String, val epoch: String)
+    @Volatile private var owner: Session? = null
+    @Volatile private var input: Any? = null
+    private var pausedEars: Locale? = null
+    private var inputLocale: Locale? = null
+    private fun current(s: Session) = active && owner === s && routeMatches(s.epoch, host.routeEpoch)
+    private fun hears(s: Session, generation: Any) = current(s) && input === generation && !paused.value
     private var ears: Ears? = null
     private var strictLocalAtStart = false
     private var micDecoder: MicOpusDecoder? = null
@@ -108,8 +137,16 @@ internal class LiveAi(
     private var asked: Asked? = null
     private var answeredAt = 0L
 
+    // A call, or the wearer, pauses the session; the glasses then take up microphone and camera again themselves.
+    private val _paused = MutableStateFlow(false)
+    val paused: StateFlow<Boolean> = _paused.asStateFlow()
+
     private var keepalive: Job? = null
+    @Volatile
     private var heardAudio = false
+    // The interaction whose first picture was acknowledged.
+    @Volatile
+    private var sawFor = ""
     // Whether the wearer was told that Live AI hears them, once a session.
     private var told = false
     // Until when the microphone hears the sound that says so, which is nothing the wearer said.
@@ -121,9 +158,12 @@ internal class LiveAi(
     val active: Boolean get() = _phase.value != LiveAiPhase.OFF
 
     /** ev289 with mode LIVE_AI: the glasses are switching; the camera stream is the phone's to open. */
-    fun onModeLiveAi(session: String, fields: Map<Int, Any?>) {
+    fun onModeLiveAi(session: String, fields: Map<Int, Any?>): Unit = synchronized(askLock) {
         host.note("Live AI: session mode LIVE_AI for $session (${deep(fields)})")
         if (active && session == sessionId) return
+        input = null
+        owner = Session("", host.routeEpoch)
+        pausedEars = null
         sessionId = session
         _phase.value = LiveAiPhase.STARTING
         openCamera(host.voiceOnly)
@@ -144,8 +184,14 @@ internal class LiveAi(
         val id = fields[1].asText()
         host.note("Live AI: start interaction $id, use case ${fields[5]}, method ${fields[3]} (${deep(fields)})")
         if (id.isEmpty()) return
-        interaction = id
+        val turn = synchronized(askLock) {
+            input = null
+            pausedEars = null
+            interaction = id
+            Session(id, host.routeEpoch).also { owner = it }
+        }
         strictLocalAtStart = host.strictLocal
+        resume()
         heardAudio = false
         synchronized(askLock) { told = false }
         deafUntil = 0
@@ -154,13 +200,19 @@ internal class LiveAi(
         // Some sessions start without the ev289 that opens it; an open one stays as it is.
         openCamera(host.voiceOnly || fields[VOICE_ONLY] == true)
         for ((event, body) in serverHello(id)) {
+            if (!current(turn)) return
             host.event(event, body)
             delay(20)
         }
+        if (!current(turn)) return
         keepAirSession("AsrStartListening", id)
+        if (!current(turn)) return
+        // A camera that ran before this, as the Live view's, has no first picture to come. The glasses wait for it.
+        if (!voiceOnly && sawFor != id && host.cameraRuns()) onFirstFrame()
+        if (!current(turn)) return
         stopAudioInputs()
         dropQuestion()
-        if (host.useLiveModel) {
+        if (!strictLocalAtStart && host.useLiveModel) {
             val decoder = runCatching { MicOpusDecoder(checkNotNull(speech) { "none was given" }.opusDecoder()) { host.note("Live AI: $it") } }.getOrElse {
                 host.note("Live AI: no Opus decoder (${it.message}); falling back to speech recognition")
                 startEars(locale)
@@ -174,7 +226,7 @@ internal class LiveAi(
                 val opened = try {
                     host.openLiveSession(locale) {
                         scope.launch {
-                            if (!active || interaction != id) return@launch
+                            if (!current(turn)) return@launch
                             fallbackToEars(locale, "live audio connection dropped")
                             host.sayLiveModelLost()
                         }
@@ -182,10 +234,10 @@ internal class LiveAi(
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    if (active && interaction == id) fallbackToEars(locale, "could not start live model (${e.message})")
+                    if (current(turn)) fallbackToEars(locale, "could not start live model (${e.message})")
                     return@launch
                 }
-                if (!active || interaction != id) {
+                if (!current(turn)) {
                     opened?.close()
                     return@launch
                 }
@@ -209,6 +261,35 @@ internal class LiveAi(
         keepalive = scope.launch { keepAlive() }
     }
 
+    /** LiveAiStateUpdate: where the glasses say the session is. */
+    fun onState(state: Long?): Unit = synchronized(askLock) {
+        if (!active) return
+        if (state in PAUSED) {
+            if (_paused.compareAndSet(expect = false, update = true)) {
+                host.note("Live AI: the glasses paused it")
+                input = null
+                pausedEars = inputLocale
+                inputLocale = null
+                val old = ears
+                ears = null
+                old?.stop()
+                dropQuestion()
+                synchronized(earlyPcm) { earlyPcm.clear() }
+                host.cameraHold(true)
+            }
+        } else if (state in GOES_ON) resume()
+    }
+
+    private fun resume() {
+        if (!_paused.compareAndSet(expect = true, update = false)) return
+        host.note("Live AI: goes on after the pause")
+        heardAudio = false
+        host.cameraHold(false)
+        val locale = pausedEars
+        pausedEars = null
+        if (locale != null && owner?.let(::current) == true) startEars(locale)
+    }
+
     /** Once the microphone's sound comes in and something listens to it. Both start on their own time. */
     private fun tellReady() {
         synchronized(askLock) {
@@ -223,12 +304,63 @@ internal class LiveAi(
     private fun isSpeech(samples: ShortArray): Boolean =
         samples.isNotEmpty() && samples.sumOf { it.toLong() * it } / samples.size > SPEECH_LEVEL.toLong() * SPEECH_LEVEL
 
-    private fun startEars(locale: Locale): Ears? =
-        speech?.ears(locale, onUtterance = ::heard, onProblem = { host.note("Live AI: $it") }, keepAudio = host.wantAudio() && !strictLocalAtStart, strictLocal = strictLocalAtStart || host.strictLocal)?.also {
-            ears = it
-            it.start()
-            tellReady()
-        } ?: null.also { host.note("Live AI: no speech recogniser was given") }
+    private fun startEars(locale: Locale): Ears? = synchronized(askLock) {
+        val session = owner ?: return@synchronized null
+        if (!current(session)) return@synchronized null
+        if (paused.value) { pausedEars = locale; return@synchronized null }
+        val gen = Any()
+        input = gen
+        inputLocale = locale
+        val local = strictLocalAtStart || host.strictLocal
+        val next = speech?.ears(
+            locale, onUtterance = { text, from, to -> heard(session, gen, text, from, to) },
+            onProblem = { if (hears(session, gen)) host.note("Live AI: $it") },
+            keepAudio = !local && host.wantAudio(), strictLocal = local,
+            onDeaf = { deaf(session, gen) },
+        )
+        ears = next
+        if (next != null) { next.start(); tellReady() }
+        else { host.note("Live AI: no speech recogniser was given"); deaf(session, gen) }
+        next
+    }
+
+    /** Do not let a dead recogniser keep the camera alive, or a stale one end a replacement session. */
+    private fun deaf(session: Session, gen: Any) {
+        if (!hears(session, gen)) return
+        synchronized(askLock) { told = true }
+        scope.launch {
+            withTimeoutOrNull(START_MS) { _phase.first { it != LiveAiPhase.STARTING } }
+            if (!hears(session, gen)) return@launch
+            try {
+                host.sayDeaf()
+                delay(LAST_WORDS_MS)
+            } finally {
+                if (hears(session, gen)) requestEnd(session, "speech recognition unavailable")
+            }
+        }
+    }
+
+    fun endTool(): suspend () -> Boolean {
+        val session = owner
+        return {
+            if (session == null || !current(session)) false
+            else { requestEnd(session, "ended by wearer"); !current(session) }
+        }
+    }
+
+    suspend fun stopFromPhone() {
+        owner?.let { requestEnd(it, "stopped on the phone") }
+    }
+
+    private suspend fun requestEnd(session: Session, why: String) {
+        if (!current(session)) return
+        val ended = try { session.id.isNotBlank() && host.endSession(session.id) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { false }
+        if (!ended) synchronized(askLock) {
+            if (owner === session) end(why)
+        }
+    }
 
     private fun fallbackToEars(locale: Locale, why: String) {
         if (!active || ears != null) return
@@ -246,6 +378,8 @@ internal class LiveAi(
     }
 
     private fun stopAudioInputs() {
+        input = null
+        inputLocale = null
         liveStartJob?.cancel()
         liveStartJob = null
         startingLive = false
@@ -264,8 +398,9 @@ internal class LiveAi(
 
     /** A chunk of the microphone. The first one is the audio payload the server acknowledges as received. */
     fun onMic(chunk: ByteArray) {
-        if (!active) return
-        if (micChunks++ < 3) host.note("Live AI: microphone chunk ${chunk.size} bytes ${chunk.toHexString(0, minOf(24, chunk.size))}")
+        val turn = owner ?: return
+        if (!current(turn) || paused.value) return
+        if (micChunks++ < 3) host.note("Live AI: microphone chunk ${chunk.size} bytes")
         if (!heardAudio && interaction.isNotEmpty()) {
             heardAudio = true
             scope.launch { firstPayload(PAYLOAD_AUDIO) }
@@ -274,6 +409,7 @@ internal class LiveAi(
         val decoder = micDecoder
         if (decoder != null) {
             decoder.decode(chunk) { heard, _ ->
+                if (!current(turn) || paused.value) return@decode
                 val samples = if (deaf) ShortArray(heard.size) else heard
                 val session = liveSession
                 if (session != null) {
@@ -297,7 +433,9 @@ internal class LiveAi(
 
     /** The camera's first frame, acknowledged as the video payload. */
     fun onFirstFrame() {
-        if (active && interaction.isNotEmpty()) scope.launch { firstPayload(PAYLOAD_VIDEO) }
+        if (!active || interaction.isEmpty()) return
+        sawFor = interaction
+        scope.launch { firstPayload(PAYLOAD_VIDEO) }
     }
 
     private suspend fun firstPayload(type: Int) {
@@ -311,7 +449,7 @@ internal class LiveAi(
         )
         host.note("Live AI: acknowledged the first ${if (type == PAYLOAD_AUDIO) "audio" else "video"}")
         if (type == PAYLOAD_AUDIO && active && interaction == id) {
-            _phase.value = LiveAiPhase.LISTENING
+            _phase.compareAndSet(LiveAiPhase.STARTING, LiveAiPhase.LISTENING)
             tellReady()
         }
     }
@@ -324,9 +462,15 @@ internal class LiveAi(
     }
 
     /** An utterance the ears finished. It stops the answer to the last one. */
-    private fun heard(text: String, startMs: Long, endMs: Long): Unit = synchronized(askLock) {
-        if (!active) return
+    private fun heard(session: Session, gen: Any, text: String, startMs: Long, endMs: Long): Unit = synchronized(askLock) {
+        if (!hears(session, gen)) return
         host.note("Live AI: heard ${text.length} characters ($startMs to $endMs ms)")
+        if (host.saysEnd(text)) {
+            dropQuestion()
+            _phase.value = LiveAiPhase.LISTENING
+            scope.launch { if (hears(session, gen)) requestEnd(session, "ended by wearer") }
+            return
+        }
         val last = asked
         // Only what answers can be told to stop; otherwise it may be music, which the model stops.
         if ((last != null || currentTimeMillis() - answeredAt < STOP_LATE_MS) && host.saysStop(text)) {
@@ -348,10 +492,10 @@ internal class LiveAi(
         question.job = scope.launch {
             awaitRest()
             synchronized(askLock) {
-                if (asked !== question) return@launch
+                if (asked !== question || !hears(session, gen)) return@launch
                 question.sent = true
             }
-            answer(question)
+            answer(question, session, gen)
         }
         question.job.invokeOnCompletion {
             synchronized(askLock) {
@@ -364,11 +508,13 @@ internal class LiveAi(
     }
 
     /** A sub-interaction opens with the question's speech, then the answer follows. */
-    private suspend fun answer(q: Asked) {
+    private suspend fun answer(q: Asked, session: Session, gen: Any) {
+        if (!hears(session, gen)) return
         val audio = if (host.wantAudio()) ears?.wav(q.startMs, q.endMs) else null
         host.event(EV_START_OF_USER_SPEECH, ThriftWriter().str(1, q.sub).i64(2, q.startMs).done())
+        if (!hears(session, gen)) return
         host.event(EV_FINAL_TRANSCRIPTION, ThriftWriter().str(1, q.text).i32(2, 0).str(4, "").bool(7, false).str(8, q.sub).i64(13, q.endMs).done())
-        host.answer(q.sub, q.text, audio)
+        if (hears(session, gen)) host.answer(q.sub, q.text, audio, session.epoch)
     }
 
     /** Waits a moment for the rest of a question the wearer paused in, and longer while they talk on. */
@@ -407,10 +553,14 @@ internal class LiveAi(
     }
 
     /** The glasses ended it, or the link went: stop listening and close the camera. */
-    fun end(why: String) {
+    fun end(why: String): Unit = synchronized(askLock) {
         if (!active) return
+        owner = null
+        input = null
+        pausedEars = null
         host.note("Live AI: ended ($why)")
         synchronized(askLock) { _phase.value = LiveAiPhase.OFF }
+        _paused.value = false
         keepalive?.cancel()
         keepalive = null
         stopAudioInputs()
@@ -423,10 +573,17 @@ internal class LiveAi(
     private companion object {
         /** isLiveAiVoiceOnly in StartInteraction. */
         const val VOICE_ONLY = 22
+        // LiveAiStateUpdate: 1 running, 2 paused, 3 resumed, 4 paused by the system, 5 by a text read out, 6 by another
+        // interaction, 7 stopped.
+        val PAUSED = setOf(2L, 4L, 5L, 6L)
+        val GOES_ON = setOf(1L, 3L)
         const val PAYLOAD_AUDIO = 1
         const val PAYLOAD_VIDEO = 2
         const val KEEPALIVE_MS = 5_000L
         const val AIR_SESSION_MS = 20_000
+        // The most a session takes to start, and the glasses' own buffer after the last words were sent.
+        const val START_MS = 5_000L
+        const val LAST_WORDS_MS = 500L
         const val MAX_EARLY_CHUNKS = 400
         const val RECENT_CHUNKS = 15
         const val ECHO_MS = 250

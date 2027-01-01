@@ -8,6 +8,8 @@ import com.macedonga.visor.core.assistant.muse.MetaAiLogin
 import com.macedonga.visor.core.connection.Shutter
 import com.macedonga.visor.core.connection.VideoKind
 import com.macedonga.visor.core.media.GlassesConfig
+import com.macedonga.visor.core.media.answerWaitS
+import com.macedonga.visor.core.media.keepAnswerWait
 import com.macedonga.visor.core.media.keepPhotoSwitch
 import com.macedonga.visor.core.media.keepSwitch
 import com.macedonga.visor.core.media.takesPhotos
@@ -18,8 +20,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onEach
 import platform.Foundation.timeIntervalSince1970
-import com.macedonga.visor.core.assistant.AppAnswer
-import com.macedonga.visor.core.assistant.AppClaim
 import com.macedonga.visor.core.assistant.AppTools
 import com.macedonga.visor.core.assistant.AppVoices
 import com.macedonga.visor.core.assistant.Assistant
@@ -31,6 +31,7 @@ import com.macedonga.visor.core.assistant.File
 import com.macedonga.visor.core.assistant.GlassesPhotos
 import com.macedonga.visor.core.assistant.Hearing
 import com.macedonga.visor.core.assistant.LiveAiCamera
+import com.macedonga.visor.core.assistant.MediaControl
 import com.macedonga.visor.core.assistant.PhoneHearing
 import com.macedonga.visor.core.assistant.PhoneStart
 import com.macedonga.visor.core.assistant.PhoneVoice
@@ -56,13 +57,13 @@ import com.macedonga.visor.core.settings.asBool
 import com.macedonga.visor.metaai.MetaAiDiary
 import com.macedonga.visor.settings.AssistantSettings
 import com.macedonga.visor.settings.ConfigAssistantSettings
-import com.macedonga.visor.settings.CWW_KEY
 import com.macedonga.visor.settings.LIVE_AI_WITH_MUSE
 import com.macedonga.visor.settings.MUSE_KEY
 import com.macedonga.visor.settings.WAKE_WORD_ENROLLED
 import com.macedonga.visor.settings.WAKE_WORD_PREFS
 import com.macedonga.visor.settings.WakeWordEnrolment
 import com.macedonga.visor.settings.keepHeyMeta
+import com.macedonga.visor.settings.keepMuseWithWakeWord
 import com.macedonga.visor.settings.WakeWordModel
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
@@ -102,7 +103,9 @@ internal class IosAssistant(
     version: String,
     scope: CoroutineScope,
     museLogin: MetaAiLogin,
-    /** The tools linked computers offer, and what the model is told of the computers while none can be asked. */
+    /** The questions programs answer. */
+    voices: AppVoices,
+    /** The tools linked computers and programs offer, and what the model is told of the computers while none can be asked. */
     tools: AppTools = AppTools { emptyList() },
     computers: () -> String = { "" },
 ) : PhoneAssistant {
@@ -126,7 +129,7 @@ internal class IosAssistant(
         nw_path_monitor_start(monitor)
     }
 
-    private val diary = Diary(File(appFiles() + "/assistant"), File(appFiles() + "/assistant_turns.json"), File(appFiles() + "/assistant_photos"))
+    internal val diary = Diary(File(appFiles() + "/assistant"), File(appFiles() + "/assistant_turns.json"), File(appFiles() + "/assistant_photos"))
 
     /** The photos the glasses take for questions, on svc53. */
     val photos = GlassesPhotos()
@@ -135,13 +138,15 @@ internal class IosAssistant(
     private val heyNotes = MutableSharedFlow<String>(extraBufferCapacity = 8)
     private val photoNotes = MutableSharedFlow<String>(extraBufferCapacity = 8)
     private val museNotes = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    private val waitNotes = MutableSharedFlow<String>(extraBufferCapacity = 8)
     private val phoneNotes = MutableSharedFlow<String>(extraBufferCapacity = 32)
     private val reminders = remindersOnIphone(scope, phoneNotes::tryEmit)
     private val datebook = IosDatebook(phoneNotes::tryEmit)
+    private val phoneActions = IosPhoneActions(::press, phoneNotes::tryEmit)
 
     val assistant = Assistant(
         connection, speech = PhoneHearing(), voice = PhoneVoice(),
-        brain = Brain(store, diary, hub, IosPhoneActions(phoneNotes::tryEmit), tools, chatGpt, muse, IosHandset(reminders, datebook, phoneNotes::tryEmit), computers, IosTaskNotices(scope), agents, onPhone),
+        brain = Brain(store, diary, hub, phoneActions, tools, chatGpt, muse, IosHandset(reminders, datebook, ::dial, phoneNotes::tryEmit), computers, IosTaskNotices(scope), agents, onPhone),
         store = store,
         diary = diary,
         liveSession = live.wifiSession,
@@ -150,6 +155,7 @@ internal class IosAssistant(
         camera = object : LiveAiCamera {
             override fun on() = live.startLiveAi()
             override fun off() = live.stopLiveAi()
+            override fun hold(on: Boolean) = live.holdLiveAi(on)
             override val frames: Flow<Boolean> = live.status.map { it.phase == LivePhase.RUNNING }.distinctUntilChanged()
         },
         glassesPhotos = photos,
@@ -158,14 +164,11 @@ internal class IosAssistant(
         liveAiVoiceOnly = { asBool(settings.value("live_ai_voice_only")) },
         followUps = { asBool(settings.value("assistant_follow_up_enabled")) },
         hearing = hearing,
-        processingTimeoutS = { (glassesConfig.state.value.values[PROCESSING_TIMEOUT] as? Number)?.toLong() },
-        phone = null,
+        processingTimeoutS = { glassesConfig.answerWaitS },
+        phone = phoneActions,
         display = { isDisplayBuild(connection.state.value.info?.build) },
         cameraAction = ::act,
-        apps = object : AppVoices {
-            override fun claim(question: String): AppClaim? = null
-            override suspend fun answer(claim: AppClaim, id: String, question: String, intent: String, budgetMs: Long): AppAnswer? = null
-        },
+        apps = voices,
         speechPrefs = UserDefaultsPrefs("speech"),
         appLocale = { localeOf((NSBundle.mainBundle.preferredLocalizations.firstOrNull() as? String) ?: "en") },
         lanBlocked = { false },
@@ -175,21 +178,18 @@ internal class IosAssistant(
         pressTime = PressHold,
     )
 
+    private suspend fun dial(number: String): Boolean = assistant.dial(number)
+
+    private suspend fun press(control: MediaControl): Boolean = assistant.press(control)
 
     init {
         assistant.takeFilesFrom(airship)
         // Voice photos need the glasses' demo switch on, as Android's developer mode keeps it: each time the glasses
         // connect, once the link has settled, and each time the switch under Meta AI changes.
-        scope.launch {
-            var upAt = 0L
-            val ready = connection.state.map { it.link == LinkState.READY }.distinctUntilChanged()
-                .onEach { if (it) upAt = nowMs() }
-            val photos = store.config.map { it.voicePhotos }.distinctUntilChanged()
-            combine(ready, photos) { ready, photos -> photos.takeIf { ready } }.collectLatest { on ->
-                on ?: return@collectLatest
-                delay(upAt + SETTLE_MS - nowMs())
-                glassesConfig.keepPhotoSwitch(on) { photoNotes.tryEmit(it) }
-            }
+        keepOnGlasses(scope, store.config.map { it.voicePhotos }) { on -> glassesConfig.keepPhotoSwitch(on) { photoNotes.tryEmit(it) } }
+        // Untold, they give up after 20 s, and Visor with them (#281).
+        keepOnGlasses(scope, store.config.map { c -> c.answerWaitSeconds.toLong().takeIf { c.enabled } }) { seconds ->
+            glassesConfig.keepAnswerWait(seconds) { waitNotes.tryEmit(it) }
         }
         // Muse, which a custom phrase turns on, stops Live AI unless this is on. The glasses read it as they start.
         scope.launch {
@@ -210,13 +210,19 @@ internal class IosAssistant(
             scope, connection, settings, store, UserDefaultsPrefs("hey_meta"),
             flag = { glassesConfig.state.value.values[it] }, note = { heyNotes.tryEmit(it) },
         )
-        // With a custom phrase on the glasses, hatch_enabled goes on after each read: newer firmware wakes on the phrase only with it.
+        keepMuseWithWakeWord(scope, settings, prefs = ::wakePrefs, note = { wakeNotes.tryEmit(it) })
+    }
+
+    /** [keep] with what is [wanted], each time that changes or the glasses connect, once the link has settled. */
+    private fun <T : Any> keepOnGlasses(scope: CoroutineScope, wanted: Flow<T?>, keep: suspend (T) -> Unit) {
         scope.launch {
-            settings.state.map { it.readAt }.distinctUntilChanged().collect { readAt ->
-                if (readAt == null || settings.value(CWW_KEY)?.let { asBool(it) } != true) return@collect
-                val state = settings.state.value
-                if (MUSE_KEY in state.pending || MUSE_KEY in state.kept || settings.value(MUSE_KEY)?.let { asBool(it) } == true) return@collect
-                if (settings.writeQuietly(MUSE_KEY, "true")) wakeNotes.tryEmit("turning on the glasses' Muse switch, which newer firmware wants for it. With it on, the glasses leave notifications to the phone's voice")
+            var upAt = 0L
+            val ready = connection.state.map { it.link == LinkState.READY }.distinctUntilChanged()
+                .onEach { if (it) upAt = nowMs() }
+            combine(ready, wanted.distinctUntilChanged()) { up, value -> value.takeIf { up } }.collectLatest { value ->
+                value ?: return@collectLatest
+                delay(upAt + SETTLE_MS - nowMs())
+                keep(value)
             }
         }
     }
@@ -249,7 +255,7 @@ internal class IosAssistant(
 
     /** What the assistant says, for the event log. */
     val notes: List<Pair<String, Flow<String>>> =
-        listOf("Assistant: " to assistant.notes, "ChatGPT: " to chatGpt.notes, "Muse: " to muse.notes, "Tools: " to hub.notes, "Custom wake word: " to wakeNotes, "Hey Meta: " to heyNotes, "Voice photos: " to photoNotes, "Live AI: " to museNotes, "" to phoneNotes)
+        listOf("Assistant: " to assistant.notes, "ChatGPT: " to chatGpt.notes, "Muse: " to muse.notes, "Tools: " to hub.notes, "Custom wake word: " to wakeNotes, "Hey Meta: " to heyNotes, "Voice photos: " to photoNotes, "Assistant: " to waitNotes, "Live AI: " to museNotes, "" to phoneNotes)
 
     /** A photo or video asked by voice, as Android's AssistantCamera takes it. */
     private suspend fun act(action: CameraAction): Boolean = when (action) {
@@ -282,7 +288,6 @@ internal class IosAssistant(
 }
 
 private const val PACE = "meta_ai.speech_cps"
-private const val PROCESSING_TIMEOUT = "assistant_on_sn.default_processing_timeout_s"
 private const val SETTLE_MS = 20_000L
 
 private fun nowMs(): Long = (platform.Foundation.NSDate().timeIntervalSince1970 * 1000).toLong()

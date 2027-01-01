@@ -14,6 +14,7 @@ import com.macedonga.visor.core.settings.SettingsBook
 import com.macedonga.visor.home.SeenKept
 import com.macedonga.visor.home.SeenMemory
 import com.macedonga.visor.computers.ComputerDoor
+import com.macedonga.visor.programs.ProgramsModel
 import com.macedonga.visor.media.PhoneMirror
 import com.macedonga.visor.media.PhoneMedia
 import com.macedonga.visor.core.connection.GlassesState
@@ -78,6 +79,9 @@ interface Phone {
     /** The door for Visor on a computer. */
     val computers: ComputerDoor? get() = null
 
+    /** The door for programs and agents, where it has a page of its own. */
+    val programs: ProgramsModel? get() = null
+
     /** The glasses' photos and videos, where this phone brings them. */
     val media: PhoneMedia? get() = null
 
@@ -116,7 +120,7 @@ interface Phone {
     val loginRedirect: String
     fun finishLogin(code: String)
 
-    /** The login being finished: [LoginState.WORKING], [LoginState.FAILED] once Meta refused it, else null. */
+    /** The login being finished: [LoginState.WORKING], [LoginState.FAILED] or [LoginState.REFUSED] once it did not work, else null. */
     val loginEnd: StateFlow<LoginState?> get() = MutableStateFlow(null)
     fun logOut()
 

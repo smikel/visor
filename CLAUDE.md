@@ -22,8 +22,8 @@ the frame style and language packs. Works on real glasses as of 2026-10-05.
   the picture, its recorder, its sockets, its H.264 encoder and its zips (`AndroidLiveStream`, `IosLiveStream`,
   `LiveOutputs`, `RtmpLink`, `AvcTranscoder`, `ConfigFiles`). The Motion Photo, the frame match and the sensor logs
   are common, each phone developing a capture with its own pictures (`Develop.kt`, `StillDevelop.kt`).
-- `core/settings`: glasses settings over svc31 and RLDrive (svc33), the catalogue `settings_ui.json`, contacts.
-  Multiplatform, with the phone's contacts and app permissions still in `jvmMain`.
+- `core/settings`: glasses settings over svc31 and RLDrive (svc33), the catalogue `settings_ui.json`, the copy
+  of the phone's contacts (`ContactSync`), from which the glasses call by name on their own. Multiplatform, each phone reading its own address book.
 - `core/assistant`: plays Meta's server on svc15 (ev57 in, VARM out) with the user's own model. Multiplatform: the
   assistant, the brain, the diary, the voice notes (svc201) and the MCP servers in common code; Android's speech, voice and Opus in
   `androidMain`. An answer in the phone's or the cloud's voice is said piece by piece (`Sentences.kt`) while it is written (`Writing.kt`).
@@ -40,7 +40,8 @@ the frame style and language packs. Works on real glasses as of 2026-10-05.
 - `desktop`: Visor for Windows, macOS and Linux (Compose Multiplatform). A client of the phone, which keeps the glasses.
 - `shared`: the screens both phones show, written once in Compose (the stage, the rows, the home, the setup, the
   settings' pages, the gallery, the band, the Live), each over a model interface or, for the settings, a deck the app provides at its root.
-  The band's link, pairing, lease and Visor's manifest for the pair are common code too (`band/`). The places the screens lead to (`Places.kt`) are one
+  The band's link, pairing, lease and Visor's manifest for the pair are common code too (`band/`), and so is the door for programs on the local network
+  with what both phones answer there (`programs/`): Android's `outside/` adds the apps on the phone, the Display's layouts and cards, notifications and raw access. The places the screens lead to (`Places.kt`) are one
   set: Android's back stack holds them as its keys, the iPhone's as a list. On an iPhone it is also the app's framework, `VisorCore`:
   `IosPhone` over the multiplatform modules, the CoreBluetooth links to the glasses and the band, and the pair drawn with Metal. Its words are the Android app's string files.
 - `iosApp`: the Swift shell that hosts the shared Compose screens. Its Xcode project is generated from `project.yml`.
@@ -62,8 +63,9 @@ the frame style and language packs. Works on real glasses as of 2026-10-05.
 - The channel registry keys on the originator bit (high bit of the channel id).
 - A key hint's salt says its own length: the high nibble of its first byte is the length minus one (3 for four
   bytes). With a random first byte the Display matches no key, and svc151 answers error 2.
-- Firmware from 2024 offers AirShield parameters 5 and no version, and says nothing on a link that announced 31. `openSecureLink`
-  opens it again in the old format: other keys, no MAC word, no frame byte.
+- Firmware from 2024 offers AirShield parameters 5 and no version, and says nothing on a link that announced 31. A Neural
+  Band that offers 3 hangs up instead. Each bit changes the keys or the frames (`Kdf`), so `openSecureLink` opens the link
+  again announcing what the peer offers. A band is opened once (`waitsForOffer`): in pairing mode it does not take a second link.
 - Framing is `4 + length`, not `header_len + length`.
 - A block-aligned frame gets no pad. A whole block of `0xD0` after it makes a Gen 1 on firmware 109 drop the link.
 - Trust is signed with `NONEwithECDSA` over a prehashed digest, coordinates fixed at 32 bytes,
@@ -107,7 +109,7 @@ Xcode's build runs `:shared:embedAndSignAppleFrameworkForXcode` for `VisorCore`.
 there on a made-up phone (`-fake home`, `setup`, `nearby`, `owning`, `away`, `settings`, `topic`, `glasses`, `switches`, `advanced`, `log`, `requests`, `about`, `accounts`,
 `network`, `join`, `live`, `livesettings`, `mirror`, `wifi`, `access`, `flags`, `backup`, `hearing-topic`, `display`, `prompter`, `captions`, `gestures`, `focus`, `correction`, `hearing`, `language`, `login`, `login-steps`, `update`,
 `gallery`, `viewer`, `editor`, `band`, `bandpair`, `bandstep`, `meta-ai`, `memories`,
-`live-session`, `assistant`, `integrations`, `integration`, `agents`, `agent`, `on-phone`, `wake-word`, `computers`) and keeps pictures as the artifact `iphone-screens-<sha>`.
+`live-session`, `assistant`, `integrations`, `integration`, `agents`, `agent`, `on-phone`, `wake-word`, `computers`, `programs`) and keeps pictures as the artifact `iphone-screens-<sha>`.
 
 Desktop: `./gradlew :desktop:run`, with `--args="--fake"` for a phone made of nothing. `:desktop:packageExe`
 (`packageDmg`, `packageDeb`, `packageRpm`) builds an unsigned installer on the system it is for. After a change to the link that is

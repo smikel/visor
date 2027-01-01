@@ -232,6 +232,7 @@
     <string name="live_notification_on_air">En diffusion</string>
     <string name="live_notification_watching">Visionnage</string>
     <string name="live_stop">Arrêter</string>
+    <string name="live_stopping">Arrêt…</string>
     <string name="live_settings_title">Vue en direct</string>
     <string name="live_settings_quality">Qualité</string>
     <string name="live_settings_resolution">Résolution</string>
@@ -747,6 +748,8 @@
     <string name="ai_tts_model">Modèle vocal</string>
     <string name="ai_tts_voice_default">Par défaut du service</string>
     <string name="ai_tts_voice">Voix</string>
+    <string name="ai_tts_style">Manière de parler</string>
+    <string name="ai_tts_style_hint">Calme, sans accent étranger</string>
     <string name="ai_section_phrase">Phrase d\'activation personnalisée</string>
     <string name="ai_phrase_url">Serveur pour votre phrase</string>
     <string name="ai_phrase_url_sub">Les questions qui commencent par votre phrase d\'activation vont vers ce serveur compatible OpenAI, comme un modèle local ou un agent. Si ce champ est vide, elles vont au modèle ci-dessus.</string>
@@ -987,6 +990,7 @@
     <string name="onboard_login_failed">La connexion a échoué.</string>
     <string name="login_accounts_center">Espace Comptes</string>
     <string name="login_facebook_help">Compte Meta créé avec Facebook ? Ajoutez-lui un mot de passe dans l\'%1$s, puis retirez-en Facebook. Les deux comptes ne seront plus liés.</string>
+    <string name="login_first_steps_help">Dans l\'application %1$s, connectez-vous avec le même compte et terminez les premières étapes, sans jumeler les lunettes. Reconnectez-vous ensuite ici.</string>
     <string name="onboard_login_other">Utiliser un autre compte</string>
     <string name="onboard_login_log">Voir ce qui s\'est passé</string>
     <string name="native_login_stuck">Cette étape ne s\'est pas chargée. Revenez en arrière et réessayez.</string>
@@ -1190,7 +1194,11 @@
     <string name="ww_failed_title">Les lunettes ne l\'ont pas accepté</string>
     <string name="ww_failed_body">Réessayez avec les lunettes sur le nez, dans un endroit calme.</string>
     <string name="ww_no_link">Activez d\'abord « Répondre avec votre modèle ».</string>
-    <string name="ww_turn_off">Désactiver</string>
+    <string name="ww_delete_title">Supprimer « %1$s » ?</string>
+    <string name="ww_delete_unknown">Supprimer votre mot d\'activation ?</string>
+    <string name="ww_deleting">Suppression de votre mot d\'activation…</string>
+    <string name="ww_deleted">Mot d\'activation supprimé</string>
+    <string name="ww_delete_failed">Impossible de supprimer votre mot d\'activation</string>
     <string name="feature_gc">Conversations de groupe</string>
     <string name="feature_gc_about">Discutez avec quelques personnes à proximité portant des lunettes Meta, de lunettes à lunettes. Sans la clé de Meta, le groupe n\'est pas chiffré : toute personne proche disposant de l\'équipement adapté peut écouter.</string>
     <string name="feature_gc_use">Dites « Hey Meta, lance une conversation de groupe ». Les autres disent « Hey Meta, rejoins la conversation de groupe ».</string>

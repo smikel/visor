@@ -2,7 +2,7 @@ name: Real on-phone model (Linux CPU review)
 on:
   workflow_dispatch:
   push:
-    branches: [review/visor-local-ai]
+    branches: [review/visor-local-ai, review/stable-4.8-local]
     paths:
       - 'tests/native/**'
       - '.github/workflows/visor-native-review.yml'

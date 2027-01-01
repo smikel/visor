@@ -232,6 +232,7 @@
     <string name="live_notification_on_air">En emisión</string>
     <string name="live_notification_watching">Viendo</string>
     <string name="live_stop">Detener</string>
+    <string name="live_stopping">Deteniendo…</string>
     <string name="live_settings_title">Vista en directo</string>
     <string name="live_settings_quality">Calidad</string>
     <string name="live_settings_resolution">Resolución</string>
@@ -738,6 +739,8 @@
     <string name="ai_tts_model">Modelo de voz</string>
     <string name="ai_tts_voice_default">La predeterminada del servicio</string>
     <string name="ai_tts_voice">Voz</string>
+    <string name="ai_tts_style">Forma de hablar</string>
+    <string name="ai_tts_style_hint">Con calma, sin acento extranjero</string>
     <string name="ai_tts_try">Probar esta voz</string>
     <string name="ai_tts_sample">Hola. Así sonarán las respuestas.</string>
     <string name="ai_tts_trying">Diciéndolo…</string>
@@ -944,6 +947,7 @@
     <string name="onboard_login_failed">El inicio de sesión no funcionó.</string>
     <string name="login_accounts_center">Centro de cuentas</string>
     <string name="login_facebook_help">¿Creaste tu cuenta de Meta con Facebook? Añádele una contraseña en el %1$s y luego quita Facebook de ahí. Esto desvincula las dos cuentas.</string>
+    <string name="login_first_steps_help">En la app %1$s, inicia sesión con la misma cuenta y completa los primeros pasos, sin emparejar las gafas. Luego vuelve a iniciar sesión aquí.</string>
     <string name="onboard_login_other">Usar otra cuenta</string>
     <string name="onboard_login_log">Ver qué ha pasado</string>
     <string name="native_login_stuck">Este paso no cargó. Vuelve atrás e inténtalo de nuevo.</string>
@@ -1147,7 +1151,11 @@
     <string name="ww_failed_title">Las gafas no la aceptaron</string>
     <string name="ww_failed_body">Inténtalo de nuevo con las gafas puestas, en un sitio tranquilo.</string>
     <string name="ww_no_link">Activa primero «Responder con tu modelo».</string>
-    <string name="ww_turn_off">Desactivar</string>
+    <string name="ww_delete_title">¿Eliminar «%1$s»?</string>
+    <string name="ww_delete_unknown">¿Eliminar tu palabra de activación?</string>
+    <string name="ww_deleting">Eliminando tu palabra de activación…</string>
+    <string name="ww_deleted">Palabra de activación eliminada</string>
+    <string name="ww_delete_failed">No se pudo eliminar tu palabra de activación</string>
     <string name="feature_gc">Conversaciones en grupo</string>
     <string name="feature_gc_about">Habla con unas pocas personas cercanas que lleven gafas Meta, de gafas a gafas. Sin la clave de Meta el grupo no está cifrado: cualquiera cerca con el equipo adecuado puede escuchar.</string>
     <string name="feature_gc_use">Di «Hey Meta, empieza una conversación en grupo». Los demás dicen «Hey Meta, únete a la conversación en grupo».</string>

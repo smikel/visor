@@ -232,6 +232,7 @@
     <string name="live_notification_on_air">In onda</string>
     <string name="live_notification_watching">In visione</string>
     <string name="live_stop">Ferma</string>
+    <string name="live_stopping">Interruzione…</string>
     <string name="live_settings_title">Visione live</string>
     <string name="live_settings_quality">Qualità</string>
     <string name="live_settings_resolution">Risoluzione</string>
@@ -747,6 +748,8 @@
     <string name="ai_tts_model">Modello vocale</string>
     <string name="ai_tts_voice_default">Quella predefinita del servizio</string>
     <string name="ai_tts_voice">Voce</string>
+    <string name="ai_tts_style">Modo di parlare</string>
+    <string name="ai_tts_style_hint">Calmo, senza accento straniero</string>
     <string name="ai_section_phrase">Frase di attivazione personalizzata</string>
     <string name="ai_phrase_url">Server per la tua frase</string>
     <string name="ai_phrase_url_sub">Le domande che iniziano con la tua frase di attivazione vanno a questo server compatibile con OpenAI, come un modello locale o un agente. Se è vuoto, vanno al modello sopra.</string>
@@ -987,6 +990,7 @@
     <string name="onboard_login_failed">L\'accesso non è riuscito.</string>
     <string name="login_accounts_center">Centro gestione account</string>
     <string name="login_facebook_help">Hai creato l\'account Meta con Facebook? Aggiungi una password nel %1$s, poi rimuovi Facebook da lì. Così i due account non sono più collegati.</string>
+    <string name="login_first_steps_help">Nell\'app %1$s, accedi con lo stesso account e completa i primi passaggi, senza accoppiare gli occhiali. Poi accedi di nuovo qui.</string>
     <string name="onboard_login_other">Usa un altro account</string>
     <string name="onboard_login_log">Vedi cosa è successo</string>
     <string name="native_login_stuck">Questo passaggio non si è caricato. Torna indietro e riprova.</string>
@@ -1190,7 +1194,11 @@
     <string name="ww_failed_title">Gli occhiali non l\'hanno accettata</string>
     <string name="ww_failed_body">Riprova con gli occhiali indossati, in un posto silenzioso.</string>
     <string name="ww_no_link">Prima attiva “Rispondi con il tuo modello”.</string>
-    <string name="ww_turn_off">Disattiva</string>
+    <string name="ww_delete_title">Eliminare “%1$s”?</string>
+    <string name="ww_delete_unknown">Eliminare la tua parola di attivazione?</string>
+    <string name="ww_deleting">Elimino la tua parola di attivazione…</string>
+    <string name="ww_deleted">Parola di attivazione eliminata</string>
+    <string name="ww_delete_failed">Impossibile eliminare la tua parola di attivazione</string>
     <string name="feature_gc">Conversazioni di gruppo</string>
     <string name="feature_gc_about">Parla con poche persone vicine che indossano occhiali Meta, da occhiali a occhiali. Senza la chiave di Meta il gruppo non è cifrato: chiunque vicino con l\'attrezzatura giusta può ascoltare.</string>
     <string name="feature_gc_use">Di\' “Hey Meta, avvia una conversazione di gruppo”. Gli altri dicono “Hey Meta, unisciti alla conversazione di gruppo”.</string>

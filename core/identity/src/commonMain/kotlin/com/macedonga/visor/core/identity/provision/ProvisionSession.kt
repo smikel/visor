@@ -4,6 +4,7 @@ import com.macedonga.visor.core.identity.rawPublicKey
 import com.macedonga.visor.core.identity.text
 import com.macedonga.visor.core.identity.token.SessionEnded
 import com.macedonga.visor.core.identity.token.WebLoginSource
+import com.macedonga.visor.core.protocol.Kdf
 import com.macedonga.visor.core.session.ChannelRegistry
 import com.macedonga.visor.core.session.DataXConnection
 import com.macedonga.visor.core.session.GlassesSession
@@ -33,6 +34,8 @@ suspend fun provision(
     transport: Transport,
     source: WebLoginSource,
     existingKeyPem: ByteArray? = null,
+    /** See [openSecureLink]; for a Neural Band. */
+    waitsForOffer: Boolean = false,
     onLink: (String) -> Unit = {},
     onStep: (ProvisionStep) -> Unit = {},
 ): ProvisioningResult {
@@ -46,15 +49,16 @@ suspend fun provision(
             coroutineScope {
                 val link = openSecureLink(
                     transport,
-                    legacy = false,
+                    Kdf.ALL,
                     GlassesSession.LINK_SETUP_READ_TIMEOUT_MILLIS,
                     "the glasses stopped answering during link setup",
+                    waitsForOffer,
                 ) { onStep(ProvisionStep.SECURE_LINK) }
                 onLink(link.handshake)
                 val connection = DataXConnection(link, ChannelRegistry())
                 val reader = connection.startReader(this)
                 try {
-                    ProvisioningFlow(connection, backend, key.publicKey64, onStep).run()
+                    ProvisioningFlow(connection, backend, key.publicKey64, { link.lastCommand }, onStep).run()
                 } finally {
                     // Close first: a read blocked on the socket does not answer cancellation, and
                     // the reader would hold this scope open until it did.

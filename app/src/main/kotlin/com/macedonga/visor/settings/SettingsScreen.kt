@@ -148,8 +148,7 @@ import com.macedonga.visor.notify.NotifyApps
 import com.macedonga.visor.notify.NotifyChoice
 import com.macedonga.visor.outside.DeveloperMode
 import com.macedonga.visor.outside.KitGrants
-import com.macedonga.visor.outside.KitNetwork
-import com.macedonga.visor.outside.NetworkClients
+import com.macedonga.visor.outside.KitPrograms
 import com.macedonga.visor.stage.Choreography
 import com.macedonga.visor.stage.HOME_STRIP_SCALE
 import com.macedonga.visor.stage.LocalStage
@@ -198,8 +197,7 @@ class SettingsViewModel @Inject constructor(
     val bandModel: BandModel,
     val developer: DeveloperMode,
     val kitGrants: KitGrants,
-    val networkClients: NetworkClients,
-    val kitNetwork: KitNetwork,
+    val programs: KitPrograms,
     val media: MediaImport,
     val webApps: WebApps,
 ) : ViewModel()
@@ -409,7 +407,7 @@ private fun Tile(id: String, model: SettingsViewModel, open: (NavKey) -> Unit, o
             val key = pin.key
             val info = host.settings.catalogue[key]
             val spec = specOf(host.settings, key)
-            val value = host.state.valueOf(key, info)
+            val value = host.state.valueOf(spec, info)
             title = spec.label
             // Without RLDrive, a key with no svc31 field has nowhere to be written.
             val nowhere = info?.writable != true || (info?.viaDrive == true && host.state.unserved)
@@ -424,7 +422,7 @@ private fun Tile(id: String, model: SettingsViewModel, open: (NavKey) -> Unit, o
             on = if (spec.control == Control.Toggle) value?.let { asBool(it) != spec.invert } else null
             state = value?.let { spec.words(it) } ?: stringResource(if (host.state.unserved) R.string.settings_not_set else R.string.settings_not_read)
             // A slider, number or text opens the page that holds its editor.
-            val place = Topic.of(key)?.takeIf { spec.offeredOn(host.product) }?.let(::placeOf) ?: SettingsGroupKey(spec.group)
+            val place = Topic.of(key)?.takeIf { spec.offeredOn(host.product) && host.state.inUse(key, host.settings) }?.let(::placeOf) ?: SettingsGroupKey(spec.group)
             act = {
                 if (on != null) {
                     if (!host.settings.write(key, boolWire(info, !on != spec.invert))) host.notice.show(refused)

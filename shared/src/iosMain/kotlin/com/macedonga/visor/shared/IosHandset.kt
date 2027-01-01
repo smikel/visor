@@ -10,6 +10,7 @@ import com.macedonga.visor.core.assistant.isPhoneNumber
 import com.macedonga.visor.core.assistant.soundsLike
 import com.macedonga.visor.core.assistant.Reminders
 import com.macedonga.visor.core.media.PhoneAudio
+import com.macedonga.visor.core.settings.GlassesContact
 import com.macedonga.visor.res.Res
 import com.macedonga.visor.res.confirm_call_title
 import com.macedonga.visor.res.confirm_text_title
@@ -23,6 +24,7 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -116,15 +118,20 @@ import platform.darwin.NSObject
 import platform.darwin.dispatch_get_main_queue
 
 /**
- * The iPhone's own things for the model, in words it reads back to the wearer, as Android's PhoneLine: calls through
- * the Phone app, which asks before it dials; texts in Messages' own sheet, which the wearer sends; the iPhone's ring,
- * place, battery, calendar and the weather.
+ * The iPhone's own things for the model, in words it reads back to the wearer, as Android's PhoneLine: calls the
+ * glasses [dial], or else through the Phone app, which asks before it dials; texts in Messages' own sheet, which the
+ * wearer sends; the iPhone's ring, place, battery, calendar and the weather.
  */
-internal class IosHandset(override val reminders: Reminders, override val datebook: IosDatebook, private val log: (String) -> Unit) : Handset {
+internal class IosHandset(
+    override val reminders: Reminders,
+    override val datebook: IosDatebook,
+    private val dial: suspend (number: String) -> Boolean,
+    private val log: (String) -> Unit,
+) : Handset {
     private val contacts = IosContacts()
     private val ringer = IosRinger()
     private val network = NetworkWatch()
-    private val calls = CXCallObserver()
+    private val observer = CXCallObserver()
 
     /** Made once with the assistant, it lives as long as the app; this lets go of what it watches, should it end. */
     fun close() {
@@ -135,14 +142,21 @@ internal class IosHandset(override val reminders: Reminders, override val datebo
     override fun offers(tool: String): Boolean = tool !in setOf("recent_calls", "messages", "notifications", "reply_message")
 
     override suspend fun call(who: String, kind: String, whatsApp: Boolean): HandsetDone {
-        if (calls.calls.any { (it as? CXCall)?.hasEnded == false }) return HandsetDone("A call is already under way on the phone.", failed = true)
+        if (observer.calls.any { (it as? CXCall)?.hasEnded == false }) return HandsetDone("A call is already under way on the phone.", failed = true)
         val number = when (val pick = contacts.pick(who, kind)) {
             is Pick.Not -> return HandsetDone(pick.text, failed = !pick.ask, asked = pick.ask)
             is Pick.One -> pick.number
         }
-        val dial = number.number.filter { it.isDigit() || it == '+' }
+        val digits = number.number.filter { it.isDigit() || it == '+' }
+        if (!whatsApp && dial(digits)) {
+            if (withTimeoutOrNull(DIAL_MS) { calls().first { it } } == true) {
+                log("Phone: the glasses are calling ${number.label}")
+                return HandsetDone("Calling ${number.label}. Say only that, in a few words.", subject = number.name)
+            }
+            log("Phone: the glasses did not start the call to ${number.label}")
+        }
         // WhatsApp opens on the chat, where the wearer starts the call.
-        val link = if (whatsApp) "https://wa.me/${dial.filter { it.isDigit() }}" else "tel:$dial"
+        val link = if (whatsApp) "https://wa.me/${digits.filter { it.isDigit() }}" else "tel:$digits"
         val opened = openOrNotice(link, getString(Res.string.confirm_call_title, number.name.ifEmpty { number.number }), number.number, CALL_ID)
         log("Phone: ${if (opened == Opened.APP || opened == Opened.NOTICE) "calling" else "could not call"} ${number.label}${if (whatsApp) " on WhatsApp" else ""}")
         return when (opened) {
@@ -374,6 +388,8 @@ internal class IosHandset(override val reminders: Reminders, override val datebo
         const val CALL_ID = "call"
         const val TEXT_ID = "text"
         const val RING_ID = "ring"
+        // For the call to show on the phone: the glasses may have to open their phone app first.
+        const val DIAL_MS = 6_000L
         const val FIX_MS = 8_000L
         const val FRESH_S = 60.0
         const val RECENT_S = 30 * 60.0
@@ -400,29 +416,52 @@ internal class IosHandset(override val reminders: Reminders, override val datebo
     }
 }
 
-/** One of a contact's numbers. [kind] is mobile, home, work, the contact's own label, or other. */
-private class ContactNumber(val contact: String, val name: String, val number: String, val kind: String) {
+/** One of a contact's numbers. [kind] is mobile, home, work, the contact's own label, or other; [said] the label in the phone's language. */
+internal class ContactNumber(val contact: String, val name: String, val number: String, val kind: String, val said: String = "") {
     /** "Anna Rossi, mobile", as the model says it. */
     val label: String get() = if (kind.isEmpty()) name else "$name, $kind"
 }
 
 /** The one number a request names, or the words for the model when there is none or several. */
-private sealed interface Pick {
+internal sealed interface Pick {
     class One(val number: ContactNumber) : Pick
 
     /** Nothing to dial or text: [ask] when the wearer only has to choose. */
     class Not(val text: String, val ask: Boolean) : Pick
 }
 
-/** Finds the number the wearer means by a contact's name, as Android's ContactFinder. */
-private class IosContacts {
+/** The iPhone's contacts: the number the wearer means by a name, as Android's ContactFinder, and the book for the glasses. */
+internal class IosContacts {
     private val store = CNContactStore()
+
+    // 4 is iOS 18's limited access: some contacts, which is a yes.
+    val allowed: Boolean
+        get() = CNContactStore.authorizationStatusForEntityType(CNEntityType.CNEntityTypeContacts).let { it == CNAuthorizationStatusAuthorized || it.toInt() == 4 }
+
+    /** Everyone with a number the glasses can dial; null when Visor may not read them, or could not. */
+    fun book(): List<GlassesContact>? {
+        if (!allowed) return null
+        return read()?.mapNotNull { contact ->
+            val name = nameOf(contact).ifBlank { return@mapNotNull null }
+            val numbers = numbersOf(contact).mapNotNull { n -> dialable(n.number)?.let { GlassesContact.Number(typeOf(n.kind), n.said.ifBlank { "phone" }, it) } }.distinctBy { it.number }
+            if (numbers.isEmpty()) null
+            else GlassesContact(contact.identifier, name, numbers, nicknames = listOfNotNull(contact.nickname.trim().ifEmpty { null }))
+        }
+    }
+
+    // The digits, after a plus if it starts with one: a pause and what follows it stay out, and so does a service code.
+    private fun dialable(written: String): String? {
+        val main = written.takeWhile { it != ',' && it != ';' }
+        if ('*' in main || '#' in main) return null
+        val digits = main.mapNotNull { it.digitToIntOrNull() }.joinToString("").ifEmpty { return null }
+        return if ('+' in main.takeWhile { !it.isDigit() }) "+$digits" else digits
+    }
+
+    private fun typeOf(kind: String) = when (kind) { "work" -> 0; "home" -> 1; MOBILE -> 2; else -> 3 }
 
     fun pick(who: String, kind: String): Pick {
         if (isPhoneNumber(who)) return Pick.One(ContactNumber("", who, who.filter { it.isDigit() || it == '+' }, ""))
-        val status = CNContactStore.authorizationStatusForEntityType(CNEntityType.CNEntityTypeContacts)
-        // 4 is iOS 18's limited access: some contacts, which is a yes.
-        if (status != CNAuthorizationStatusAuthorized && status.toInt() != 4) return Pick.Not(NO_CONTACTS, false)
+        if (!allowed) return Pick.Not(NO_CONTACTS, false)
         val found = runCatching { byName(who).ifEmpty { byNickname(who) } }.getOrDefault(emptyList()).ifEmpty {
             val heard = runCatching { bySound(who) }.getOrNull()
             if (heard == null || heard.found.isEmpty()) {
@@ -465,15 +504,17 @@ private class IosContacts {
     private fun bySound(who: String): Heard<CNContact> =
         heardAs(who, all().filter { it.phoneNumbers.isNotEmpty() }) { listOf(nameOf(it), "${it.phoneticGivenName} ${it.phoneticFamilyName}") }
 
-    private fun all(): List<CNContact> {
+    private fun all(): List<CNContact> = read().orEmpty()
+
+    /** Every contact; null when iOS stopped before the end. */
+    private fun read(): List<CNContact>? {
         val all = mutableListOf<CNContact>()
-        store.enumerateContactsWithFetchRequest(CNContactFetchRequest(keysToFetch = keys), null) { contact, _ -> if (contact != null) all += contact }
-        return all
+        return all.takeIf { store.enumerateContactsWithFetchRequest(CNContactFetchRequest(keysToFetch = keys), null) { contact, _ -> if (contact != null) all += contact } }
     }
 
     private fun numbersOf(contact: CNContact): List<ContactNumber> = contact.phoneNumbers.mapNotNull { it as? CNLabeledValue }.mapNotNull { labeled ->
         val number = (labeled.value as? CNPhoneNumber)?.stringValue?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-        ContactNumber(contact.identifier, nameOf(contact), number, kindOf(labeled.label))
+        ContactNumber(contact.identifier, nameOf(contact), number, kindOf(labeled.label), labeled.label?.let { CNLabeledValue.localizedStringForLabel(it) }.orEmpty())
     }
 
     private fun nameOf(contact: CNContact) = CNContactFormatter.stringFromContact(contact, CNContactFormatterStyle.CNContactFormatterStyleFullName).orEmpty()

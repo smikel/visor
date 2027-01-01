@@ -227,6 +227,7 @@
     <string name="live_notification_on_air">直播中</string>
     <string name="live_notification_watching">观看中</string>
     <string name="live_stop">停止</string>
+    <string name="live_stopping">正在停止…</string>
     <string name="live_settings_title">实时画面</string>
     <string name="live_settings_quality">画质</string>
     <string name="live_settings_resolution">分辨率</string>
@@ -726,6 +727,8 @@
     <string name="ai_tts_model">语音模型</string>
     <string name="ai_tts_voice_default">服务的默认音色</string>
     <string name="ai_tts_voice">音色</string>
+    <string name="ai_tts_style">说话风格</string>
+    <string name="ai_tts_style_hint">平静，母语者口音</string>
     <string name="ai_section_phrase">自定义唤醒词</string>
     <string name="ai_phrase_url">唤醒词的服务器</string>
     <string name="ai_phrase_url_sub">以你的自定义唤醒词开头的问题会发送到这个兼容 OpenAI 的服务器，例如本地模型或智能体。留空时由上面的模型回答。</string>
@@ -951,6 +954,7 @@
     <string name="onboard_login_failed">登录失败。</string>
     <string name="login_accounts_center">账户中心</string>
     <string name="login_facebook_help">Meta 账户是用 Facebook 创建的？请在%1$s中为它添加密码，然后从中移除 Facebook。这会解除两个账户的关联。</string>
+    <string name="login_first_steps_help">在 %1$s 应用中登录同一账户并完成初始步骤，不要配对眼镜。然后在此重新登录。</string>
     <string name="onboard_login_other">使用其他账号</string>
     <string name="onboard_login_log">查看发生了什么</string>
     <string name="native_login_stuck">此步骤未能加载。请返回后重试。</string>
@@ -1146,7 +1150,11 @@
     <string name="ww_failed_title">眼镜未能录入该唤醒词</string>
     <string name="ww_failed_body">请戴上眼镜，在安静的地方重试。</string>
     <string name="ww_no_link">请先开启“用你的模型回答”。</string>
-    <string name="ww_turn_off">关闭</string>
+    <string name="ww_delete_title">删除“%1$s”？</string>
+    <string name="ww_delete_unknown">删除你的唤醒词？</string>
+    <string name="ww_deleting">正在删除你的唤醒词…</string>
+    <string name="ww_deleted">唤醒词已删除</string>
+    <string name="ww_delete_failed">无法删除你的唤醒词</string>
     <string name="feature_gc">群组对话</string>
     <string name="feature_gc_about">与附近同样佩戴 Meta 眼镜的几个人进行眼镜对眼镜的交流。没有 Meta 密钥时群组不会加密：附近任何拥有合适设备的人都能收听。</string>
     <string name="feature_gc_use">说出“嘿 Meta，开始群组对话”。其他人则说“嘿 Meta，加入群组对话”。</string>

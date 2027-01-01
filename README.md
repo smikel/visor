@@ -47,9 +47,9 @@ Visor works with Ray-Ban Meta, Oakley Meta and the other Meta glasses. It speaks
 | **Gallery** | Imports photos and videos over Wi-Fi Direct, on its own while the glasses charge or when you ask. Live photos become Motion Photos, or Live Photos on an iPhone. Files go to `Pictures/Visor` and `Movies/Visor`. |
 | **Live view** | The glasses' camera on your phone, with recording, an instant replay of the last minutes, snapshots, RTMP broadcast and Live AI. |
 | **Assistant** | "Hey Meta" goes to your own model: Claude, ChatGPT, Gemini, Grok, your Muse, or any OpenAI-compatible endpoint. Your own agents answer too, by name or every question: OpenClaw, Hermes, Manus or a ChatGPT dot. Without internet, a model on the phone can answer. The glasses read the answer in their own voice. It calls, texts, opens apps, sets reminders and adds events to your calendar, on Android it also reads your notifications, and you choose what it may use. A diary on the phone keeps every conversation, and you can continue one from the app. |
-| **Notifications** | Message notifications go to the glasses, which announce the sender by the name in your contacts. |
+| **Notifications and calls** | Message notifications go to the glasses, which announce the sender by the name in your contacts. Your contacts go there too, so the glasses call people by name on their own. |
 | **Settings** | Every setting the glasses have, the way the Meta app shows them. Advanced holds the rest, assistant language packs and the firmware's feature flags. |
-| **Outside the app** | A home screen widget, a Quick Settings tile, launcher shortcuts, and a Live Update notification while the Live view runs. |
+| **Outside the app** | A home screen widget, a Quick Settings tile, launcher shortcuts, and a Live Update notification while the Live view or Live AI runs. |
 | **More than one pair** | Keep several pairs on one phone. Home swipes between them, each with its name, batteries and a Connect button, and ends with a page to set up another. |
 | **Meta Ray-Ban Display** | A teleprompter, live captions and translation, the Neural Band's gestures, the Briefing panel with your apps' own cards, and saved Wi-Fi networks. The glasses' own apps reach the internet through the phone, with Instagram's Reels and messages among them. Web apps get the phone's location, motion sensors and nearby Bluetooth devices, and can give your assistant tools. |
 | **Neural Band** | Set up from the Display's settings, with its battery on Home and its wrist in Settings. Share it with the phone, and apps buzz it at once and read its gestures and motion while the Display keeps using it. |
@@ -101,7 +101,7 @@ tools and the glasses' settings. No Meta account, no Meta AI app, no developer r
 | To | Do this |
 |---|---|
 | **Use an app** | It asks for what it needs the first time, on Visor's consent screen. **Settings, Apps** lists every app, program and web app with access, and takes any of it back. |
-| **Connect a program or an AI agent** | In **Settings, Apps**, turn on **Let programs connect** and add the program, with its own token. Agents get the glasses over MCP. With Visor for your computer, they can use [its API](https://visor.macedonga.com/developers/docs/desktop/) on the computer instead. |
+| **Connect a program or an AI agent** | In **Settings, Apps** (on an iPhone, **Settings, Programs and agents**), turn on **Let programs connect** and add the program, with its own token. Agents get the glasses over MCP. With Visor for your computer, they can use [its API](https://visor.macedonga.com/developers/docs/desktop/) on the computer instead. |
 | **Build your own** | For Android, Python, TypeScript, or a web app on the Display: start with the [getting started guide](https://visor.macedonga.com/developers/docs/getting-started/). `visor fake` stands in for the glasses while you build. |
 | **Automate** | Automation apps such as Tasker take photos and videos and hear about new captures through [Developer mode](https://visor.macedonga.com/developers/docs/developer-mode/)'s intents. On a computer, Visor's own automations do it. |
 
@@ -190,6 +190,7 @@ Everything else stays between the phone, the glasses and your computer.
 - **The assistant is as good as your model.** Visor sends it the question, the recent conversation and, when you ask about what you see, the photo the glasses take. In a partner language, questions about what you see need a model with tool calls and images.
 - **The model on the phone is a small one.** It answers general questions, reads what you look at, calls, texts and sets reminders. It cannot search the web, and it does not use your connected services. On an iPhone it only talks.
 - **Partner-language camera commands** take a photo, record a video or hyperlapse, and stop recording. Photos need "Voice photos" on.
+- **An iPhone lets programs in while Visor is on its screen.** iOS pauses Visor a while after you leave it, and programs connect again when you are back.
 - **A computer goes through the phone.** It reaches the glasses only while the phone does, on the same Wi-Fi. To take its access back, unlink it on the phone under Settings, Computers.
 
 ## Android review: on-phone AI

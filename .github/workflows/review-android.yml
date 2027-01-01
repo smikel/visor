@@ -1,11 +1,11 @@
 name: On-phone Android review
 on:
   push:
-    branches: [review/visor-local-ai]
+    branches: [review/visor-local-ai, review/stable-4.8-local]
 permissions:
   contents: read
 concurrency:
-  group: on-phone-android-review
+  group: on-phone-android-review-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   review:

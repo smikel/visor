@@ -37,6 +37,9 @@ import com.macedonga.visor.AssistantSettingsKey
 import com.macedonga.visor.BackupKey
 import com.macedonga.visor.CaptionsKey
 import com.macedonga.visor.ComputersKey
+import com.macedonga.visor.ProgramsKey
+import com.macedonga.visor.programs.DoorState
+import com.macedonga.visor.programs.ProgramsPage
 import com.macedonga.visor.ConversationFocusKey
 import com.macedonga.visor.DeviceKey
 import com.macedonga.visor.EventLogKey
@@ -203,6 +206,7 @@ private fun Phone.has(key: PlaceKey, host: PhoneHost): Boolean = when (key) {
     LiveKey, LiveSettingsKey -> live != null
     MirrorKey -> mirror != null
     ComputersKey -> computers != null
+    ProgramsKey -> programs != null && !isDemo
     // The demo asks nothing of the phone and opens none of its Settings.
     PhoneAccessKey -> host.phoneAccess != null && !isDemo
     SwitchesKey -> !isDemo
@@ -269,6 +273,7 @@ private fun sceneOf(scene: String?): List<PlaceKey> = when (scene) {
     "wake-word" -> listOf(SettingsKey, AssistantSettingsKey, WakeWordKey)
     "mirror" -> listOf(MirrorKey)
     "computers" -> listOf(SettingsKey, ComputersKey)
+    "programs" -> listOf(SettingsKey, ProgramsKey)
     else -> listOfNotNull(PhoneTool.ofScene(scene)?.let(::placeOf))
 }
 
@@ -378,7 +383,7 @@ fun PhoneApp(phone: Phone, host: PhoneHost, mark: Boolean = true, onDemo: (() ->
                 val loginFailed = stringResource(Res.string.onboard_login_failed)
                 val notice = remember { PageNotice() }
                 LaunchedEffect(loginFailed) {
-                    phone.loginEnd.drop(1).collect { if (it == LoginState.FAILED && setup == null) notice.show(loginFailed) }
+                    phone.loginEnd.drop(1).collect { if ((it == LoginState.FAILED || it == LoginState.REFUSED) && setup == null) notice.show(loginFailed) }
                 }
                 NoticePill(notice, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 20.dp))
                 // What an import asks of the person, over whatever is open.
@@ -442,9 +447,16 @@ private fun Place(
             open = open, has = has,
             onChangeOwner = { if (real) onSetUp(SetupAsk(login = true)) },
             newer = phone.updates.newer.collectAsState().value?.version,
-            alone = phone.media?.alone, backup = phone.backup, dateWords = host.dateWords,
+            alone = phone.media?.alone, backup = phone.backup, programs = phone.programs, dateWords = host.dateWords,
         )
         place == ComputersKey -> phone.computers?.let { if (real) host.computers(it) else DemoComputers(it) }
+        place == ProgramsKey -> phone.programs?.let { programs ->
+            val door by programs.door.collectAsState()
+            val clients by programs.clients.all.collectAsState()
+            // A phone that locks pauses Visor, and the door with it.
+            host.keepAwake(door == DoorState.OPEN && clients.isNotEmpty())
+            ProgramsPage(programs, { text, _ -> host.copy(text) }, host.share, host.openLink)
+        }
         place == GlassesKey -> GlassesPage(
             pair,
             onLogin = onLogin.takeIf { real },
@@ -548,7 +560,7 @@ private fun Setup(phone: Phone, host: PhoneHost, ask: SetupAsk, onDemo: (() -> U
         model,
         // Meta's page opens when the model has its address; the phone asks for Bluetooth by itself.
         SetupHost(
-            onLogin = {}, onRestore = phone.backup?.let { { restoring = true } }, onEventLog = { reading = true }, onPhoneSettings = host.openSettings,
+            onLogin = {}, metaAiStore = "https://apps.apple.com/app/id1558240027", onRestore = phone.backup?.let { { restoring = true } }, onEventLog = { reading = true }, onPhoneSettings = host.openSettings,
             bandPage = { modifier, done ->
                 val status by model.status.collectAsState()
                 val target = (status as? ProvisionStatus.Done)?.target

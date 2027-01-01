@@ -71,7 +71,8 @@ private class PhoneEars(private val context: Context, private val localOnly: () 
         onDone: () -> Unit,
         keepAudio: Boolean,
         strictLocal: Boolean,
-    ): Ears = GlassesEars(context, locale, onUtterance, onProblem, onDone, keepAudio = keepAudio && !strictLocal, localOnly = strictLocal || localOnly())
+        onDeaf: () -> Unit,
+    ): Ears = GlassesEars(context, locale, onUtterance, onProblem, onDone, keepAudio = keepAudio && !strictLocal, localOnly = strictLocal || localOnly(), onDeaf = onDeaf)
 
     override fun prepare(locale: Locale, note: (String) -> Unit) {
         if (localOnly() || speechTag(locale) == lastSpeech) return

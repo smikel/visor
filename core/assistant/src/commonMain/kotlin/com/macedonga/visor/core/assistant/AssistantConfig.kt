@@ -33,6 +33,8 @@ data class AssistantConfig(
     val ttsApiKey: String = "",
     val ttsModel: String = "",
     val ttsVoice: String = "",
+    // How the Realtime reader says the answers, in the wearer's words: accent, pace, how a name sounds (#279).
+    val ttsStyle: String = "",
     // No spoken answer when every tool the model used did what was asked, such as music that now plays.
     val quietAfterActions: Boolean = false,
     // Answers for a wearer who is blind or sees little.
@@ -193,6 +195,17 @@ class AssistantConfigStore(private val prefs: Prefs) {
     private fun setSessionVoices(change: (Set<String>) -> Set<String>) {
         _sessionVoices.update(change)
         prefs.edit().putStringSet(SESSION_VOICES, _sessionVoices.value).apply()
+    }
+
+    private val openVoices = MutableStateFlow(prefs.getStringSet(OPEN_VOICES, null).orEmpty().toSet())
+
+    /** Whether the glasses' last session in [voice] kept the microphone open and sent no question of their own (#287). */
+    fun keepsOpen(voice: String): Boolean = voice in openVoices.value
+
+    fun keepOpen(voice: String, open: Boolean) {
+        if (keepsOpen(voice) == open) return
+        openVoices.update { if (open) it + voice else it - voice }
+        prefs.edit().putStringSet(OPEN_VOICES, openVoices.value).apply()
     }
 
     /** The [Fields] found for an address and model, kept until either changes. */
@@ -451,6 +464,7 @@ class AssistantConfigStore(private val prefs: Prefs) {
             .putString("tts_api_key", next.ttsApiKey)
             .putString("tts_model", next.ttsModel)
             .putString("tts_voice", next.ttsVoice)
+            .putString("tts_style", next.ttsStyle)
             .putString("phrase_base_url", next.phraseBaseUrl)
             .putString("phrase_api_key", next.phraseApiKey)
             .putString("phrase_model", next.phraseModel)
@@ -511,6 +525,7 @@ class AssistantConfigStore(private val prefs: Prefs) {
             ttsApiKey = prefs.getString("tts_api_key", d.ttsApiKey).orEmpty(),
             ttsModel = prefs.getString("tts_model", d.ttsModel).orEmpty(),
             ttsVoice = prefs.getString("tts_voice", d.ttsVoice).orEmpty(),
+            ttsStyle = prefs.getString("tts_style", d.ttsStyle).orEmpty(),
             phraseBaseUrl = prefs.getString("phrase_base_url", d.phraseBaseUrl).orEmpty(),
             phraseApiKey = prefs.getString("phrase_api_key", d.phraseApiKey).orEmpty(),
             phraseModel = prefs.getString("phrase_model", d.phraseModel).orEmpty(),
@@ -545,6 +560,7 @@ class AssistantConfigStore(private val prefs: Prefs) {
     private companion object {
         const val FIELDS = "server_fields"
         const val SESSION_VOICES = "session_voices"
+        const val OPEN_VOICES = "open_voices"
         const val NO_SEARCH = "no_search"
         const val NO_AUDIO = "no_audio"
         const val NO_FAST = "no_fast"

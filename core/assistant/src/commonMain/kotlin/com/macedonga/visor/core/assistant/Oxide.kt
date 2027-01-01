@@ -30,6 +30,23 @@ internal const val MT_MMAI_ENABLED = 1036
 internal const val MT_ASSISTANT_READY = 1037
 internal const val MT_LIVE_MODE_AIR_RESOURCES_UNAVAILABLE = 1038
 internal const val MT_LIVE_MODE_AIR_RESOURCES_AVAILABLE = 1039
+// NativeCallRequest {1 number, 2 interaction}: the glasses dial over hands-free, and answer nothing.
+internal const val MT_NATIVE_CALL_REQUEST = 1041
+
+/** The firmware release from which the glasses know [MT_NATIVE_CALL_REQUEST]. */
+internal const val DIALS_SINCE = 131
+// MediaControlCommand {1 operation, 2 a uuid of the command}: the glasses press the key on the phone's player, and answer nothing.
+internal const val MT_MEDIA_CONTROL = 1120
+
+/** [MT_MEDIA_CONTROL]'s operation for each control, and the firmware release from which the glasses know it. */
+internal val MediaControl.operation: Pair<Long, Int>
+    get() = when (this) {
+        MediaControl.PAUSE, MediaControl.STOP -> 1L to 130
+        MediaControl.RESUME -> 2L to 130
+        MediaControl.NEXT -> 5L to 130
+        MediaControl.PREVIOUS -> 6L to 130
+        MediaControl.RESTART -> 14L to 131
+    }
 internal const val MT_INIT_STREAM_REQUEST = 5000
 internal const val MT_INIT_STREAM_RESPONSE = 5001
 internal const val MT_STREAM_HEADER = 5002
@@ -59,6 +76,7 @@ internal const val EV_PREDEFINED_INTENT_REQUEST = 203
 internal const val EV_LIVE_AI_STREAM_INITIATION_ACK = 261
 internal const val EV_LIVE_AI_CLIENT_RECEIVED_FIRST_FRAME = 262
 internal const val EV_SERVER_CONNECTION_STATUS = 263
+internal const val EV_LIVE_AI_STATE_UPDATE = 264
 internal const val EV_MWA_INTERACTION_CREATION_SUCCESS = 265
 internal const val EV_SESSION_MODE_UPDATE_RESPONSE = 289
 internal const val EV_FRAME_KEEP_ALIVE = 302

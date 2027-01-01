@@ -100,8 +100,8 @@ import com.macedonga.visor.login.MetaLogin
 import com.macedonga.visor.notify.GlassesNotification
 import com.macedonga.visor.notify.PhoneContacts
 import com.macedonga.visor.outside.DeveloperMode
-import com.macedonga.visor.outside.GlassesMotion
-import com.macedonga.visor.outside.NetworkClients
+import com.macedonga.visor.programs.GlassesMotion
+import com.macedonga.visor.programs.NetworkClients
 import com.macedonga.visor.pairs.KnownPair
 import com.macedonga.visor.pairs.Looks
 import com.macedonga.visor.pairs.Pairs
@@ -368,7 +368,7 @@ class DebugReceiver : BroadcastReceiver() {
                 val c = GlassesContact(
                     id = intent.getStringExtra("id").orEmpty(),
                     name = intent.getStringExtra("name").orEmpty(),
-                    numbers = if (number.isEmpty()) emptyList() else listOf(GlassesContact.Number(2, "39", "", number)),
+                    numbers = if (number.isEmpty()) emptyList() else listOf(GlassesContact.Number(2, "", number)),
                 )
                 val ns = contactsNamespace(intent.getStringExtra("ns") ?: "native")
                 val after = settings.readNamespace(ns, listOf(contactObject(c))) ?: return@answerLater "no answer from the glasses; ${c.name} may not be in $ns"
@@ -426,7 +426,7 @@ class DebugReceiver : BroadcastReceiver() {
                 }
             }
             // Delete the enrolled custom wake word from the glasses.
-            "CWW_CLEAR" -> answerLater { if (assistant.wakeWord.clear()) "sent; the glasses answer with a result in the log" else "not sent" }
+            "CWW_CLEAR" -> answerLater { assistant.wakeWord.clear()?.toString() ?: "no answer" }
             // Hearing correction: --es do correction (start, waited for) | stop | state.
             "HEARING" -> answerLater {
                 when (intent.getStringExtra("do") ?: "state") {
