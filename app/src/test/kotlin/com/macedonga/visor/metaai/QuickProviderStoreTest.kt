@@ -46,6 +46,27 @@ class QuickProviderStoreTest {
         assertFalse(afterLocal.selectQuickProvider(Provider.PHONE, "gemma", phoneReady = true, expected = local))
     }
 
+    @Test fun switchingBetweenReadyPhoneModelsKeepsTheExactDestinationAcrossRestart() {
+        val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("quick-two-models", Context.MODE_PRIVATE)
+        val store = AssistantConfigStore(prefs)
+        val a = "gemma-4-e2b"
+        val b = "gemma-4-e4b"
+        val epochs = mutableSetOf<String>()
+        for (next in listOf(a, b, a)) {
+            val current = store.config.value
+            val preview = store.previewProvider(Provider.PHONE).copy(onPhone = next)
+            assertFalse(store.selectQuickProvider(Provider.PHONE, next, phoneReady = false, expected = preview))
+            assertEquals(current, store.config.value)
+            assertTrue(store.selectQuickProvider(Provider.PHONE, next, phoneReady = true, expected = preview))
+            val persisted = AssistantConfigStore(prefs).config.value
+            assertEquals(next, persisted.onPhone)
+            assertTrue(persisted.localOnly)
+            assertFalse(persisted.withoutInternet)
+            assertTrue(epochs.add(persisted.routeEpoch))
+            assertEquals(store.config.value.routeEpoch, persisted.routeEpoch)
+        }
+    }
+
     @Test fun agentChoiceNeedsExactPermissionAndUsesFreshAtomicEpoch() {
         val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("quick-agent", Context.MODE_PRIVATE)
         val s = AssistantConfigStore(prefs)
