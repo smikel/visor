@@ -40,7 +40,7 @@ fun OnPhonePage(model: AssistantSettings, localQuestions: (@Composable (PhoneMod
             localQuestions?.let { questions ->
                 item(key = "local-questions") {
                     val ready = phone.models.filter { states[it.id] == ModelState.Ready }
-                    questions(ready.firstOrNull { it.id == config.onPhone } ?: ready.firstOrNull())
+                    questions(if (config.onPhone.isBlank()) ready.firstOrNull() else ready.firstOrNull { it.id == config.onPhone })
                 }
             }
             item(key = "models") {
