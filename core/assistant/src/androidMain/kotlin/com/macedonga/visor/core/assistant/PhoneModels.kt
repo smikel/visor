@@ -211,7 +211,9 @@ class PhoneModels(private val context: Context) : OnPhone {
     @Synchronized override fun warm(id: String) {
         warming?.cancel()
         if (state.value[id] == ModelState.Ready) warming = scope.launch {
-            runCatching { engines.use(id) { } }.onSuccess { restSoon() }
+            try { engines.use(id) { } } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* Loading status is reported by open(). No cloud fallback. */ }
+            finally { restSoon() }
         }
     }
 

@@ -1,5 +1,7 @@
 package com.macedonga.visor.core.assistant
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -20,9 +22,13 @@ internal class PhoneEngineSlot<T : Any>(
         lastUse++
         if (currentId != id) {
             drop()
+            currentCoroutineContext().ensureActive()
             current = open(id)
             currentId = id
         }
+        // Native constructors can block through cancellation. Keep ownership for cleanup,
+        // but never send a now-obsolete question to the engine they just returned.
+        currentCoroutineContext().ensureActive()
         operation(checkNotNull(current))
     }
 

@@ -133,7 +133,26 @@ private suspend fun slotRegression() = coroutineScope {
     engines.keepOnly("B") // selection changed but no B question; release A now.
     engines.releaseIfIdle(engines.lastUse)
     check(events == listOf("open:A", "answered:A", "close:A", "open:B", "answered:B", "close:B", "open:A", "close:A"))
-    println("PASS: overlapping A/B, stale eviction and full A/B/A ownership")
+    val initStarted = CompletableDeferred<Unit>()
+    val initCanFinish = CompletableDeferred<Unit>()
+    val closeEvents = mutableListOf<String>()
+    var delivered = false
+    val cancelledInit = PhoneEngineSlot<String>({ id ->
+        withContext(NonCancellable) {
+            initStarted.complete(Unit)
+            initCanFinish.await()
+        }
+        id
+    }, { closeEvents += it })
+    val old = launch { cancelledInit.use("A") { delivered = true } }
+    initStarted.await()
+    old.cancel()
+    initCanFinish.complete(Unit)
+    old.join()
+    check(!delivered)
+    cancelledInit.releaseIfIdle(cancelledInit.lastUse)
+    check(closeEvents == listOf("A"))
+    println("PASS: overlapping A/B, cancelled native initialization, stale eviction and full A/B/A ownership")
 }
 
 private fun jpeg(triangle: Boolean): ByteArray {
